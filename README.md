@@ -1,70 +1,60 @@
-# Getting Started with Create React App
+# Room Designer
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+This app now includes **additive Phase 1/2 architecture** for:
 
-## Available Scripts
+- `HouseStore` (v3 house/level/room state)
+- `2D Plan` canvas view
+- `SnapEngine` (pure snapping/overlap logic)
 
-In the project directory, you can run:
+Legacy furniture placement, AI assistant flow, wardrobe workflow, and existing 3D UI remain available when feature flags are OFF.
 
-### `npm start`
+## Run
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+```bash
+npm start
+```
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+## Feature flags
 
-### `npm test`
+Feature flags are defined in `src/featureFlags.js` and default to OFF:
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+```js
+enableHouseStore: false
+enable2DPlan: false
+enableRoomSnap: false
+```
 
-### `npm run build`
+### Toggle at runtime
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+- Press **Ctrl + Shift + F** in the app to open the feature panel.
+- Toggle a flag; app reloads automatically.
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+## What each flag does
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+- `enableHouseStore`: enables v3 house state + migration into `roomDesigner.house.v3`
+- `enable2DPlan`: enables 2D Plan / 3D View switching UI
+- `enableRoomSnap`: enables edge/corner snap behavior in 2D drag
 
-### `npm run eject`
+## Persistence + migration
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+- New store key: **`roomDesigner.house.v3`**
+- Legacy keys are read for migration only when `enableHouseStore` is ON.
+- Legacy keys are **not overwritten** by v3 when flags are OFF.
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+## 2D Plan controls (when enabled)
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+- Click room: select room
+- Drag room: move room
+- Ghost color:
+  - Green = valid
+  - Red = overlap (drop blocked)
+- `R`: rotate selected room by 90°
+- `Ctrl + Mouse Wheel`: zoom
+- Drag empty space: pan
+- `+ Room` button: add a room to active level
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+## SnapEngine tests
 
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+```bash
+npm test -- --watch=false src/plan/SnapEngine.test.js
+```
