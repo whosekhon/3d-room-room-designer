@@ -17,6 +17,9 @@ import AIAssistant from "./AIAssistant";
 import { useAuth } from "./auth/AuthContext";
 import { THEME, BUTTON_STYLES } from "./theme";
 import { JellyPanel } from "./JellyPanel";
+import { updateFeatureFlag, useFeatureFlags } from "./featureFlags";
+import Plan2D from "./plan/Plan2D";
+import { useHouseStore } from "./store/HouseStore";
 
 /* ---------------- Error Boundary ---------------- */
 const ErrorBoundary = ({ children }) => {
@@ -1072,6 +1075,17 @@ const Room = React.memo(({ dimensions }) => {
   );
 });
 
+const GhostRoomOutline = React.memo(({ room }) => {
+  const width = room?.width || 4;
+  const depth = room?.depth || 4;
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]}>
+      <planeGeometry args={[width, depth]} />
+      <meshBasicMaterial color="#7dd3fc" transparent opacity={0.15} />
+    </mesh>
+  );
+});
+
 const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate, mode, onFocus, controlsRef }) => {
   const transformRef = useRef();
   const meshRef = useRef();
@@ -1161,6 +1175,9 @@ const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate
 
 /* ---------------- Main ---------------- */
 export default function ThreeScene() {
+  const flags = useFeatureFlags();
+  const isHouseDesigner = flags.enableHouseDesigner === true;
+
   const [roomDimensions, setRoomDimensions] = useState(null);
   const [furniture, setFurniture] = useState([]);
   const [selectedItem, setSelectedItem] = useState(null);
@@ -1187,8 +1204,82 @@ export default function ThreeScene() {
 
   // ✅ NEW (requested): right panel collapse toggle
   const [showFurniturePanel, setShowFurniturePanel] = useState(true);
+  const [showHouseDebug, setShowHouseDebug] = useState(false);
+  const [selectedHouseRoomId, setSelectedHouseRoomId] = useState(null);
+  const [houseSnapshot, setHouseSnapshot] = useState(() => (isHouseDesigner ? useHouseStore.getState() : null));
 
   const sidebarWidth = 340;
+
+  useEffect(() => {
+    if (!isHouseDesigner) return undefined;
+    const push = () => {
+      const s = useHouseStore.getState();
+      setHouseSnapshot({
+        levels: s.levels,
+        activeLevelId: s.activeLevelId,
+        ui: s.ui,
+      });
+    };
+    push();
+    const unsub = useHouseStore.subscribe(push);
+    return () => unsub();
+  }, [isHouseDesigner]);
+
+  const houseLevels = useMemo(() => (houseSnapshot?.levels || []), [houseSnapshot]);
+  const activeLevelId = houseSnapshot?.activeLevelId;
+  const houseUI = houseSnapshot?.ui || { showOtherLevels: false, hideUpperLevels: false };
+  const activeLevel = houseLevels.find((l) => l.id === activeLevelId) || houseLevels[0] || null;
+  const activeRooms = useMemo(() => (activeLevel?.rooms || []), [activeLevel]);
+  const activeHouseRoom = activeRooms.find((r) => r.id === selectedHouseRoomId) || activeRooms[0] || null;
+
+  const effectiveRoomDimensions = useMemo(() => (
+    isHouseDesigner
+      ? {
+          width: activeHouseRoom?.width || 8,
+          depth: activeHouseRoom?.depth || 8,
+          height: activeHouseRoom?.height || activeLevel?.height || 2.5,
+        }
+      : roomDimensions
+  ), [isHouseDesigner, activeHouseRoom, activeLevel, roomDimensions]);
+
+  const activeLevelIndex = houseLevels.findIndex((l) => l.id === activeLevelId);
+  const renderedHouseRooms = useMemo(() => {
+    if (!isHouseDesigner) return [];
+    return houseLevels.flatMap((level, idx) => {
+      const isActive = level.id === activeLevelId;
+      if (houseUI.hideUpperLevels && activeLevelIndex >= 0 && idx > activeLevelIndex) return [];
+      if (!isActive && !houseUI.showOtherLevels) return [];
+      return (level.rooms || []).map((room) => ({
+        ...room,
+        __levelId: level.id,
+        __elevationY: Number(level.elevationY || level.floor * 2.8 || 0),
+        __ghost: !isActive,
+        __height: Number(room.height || level.height || 2.5),
+      }));
+    });
+  }, [isHouseDesigner, houseLevels, activeLevelId, houseUI.hideUpperLevels, houseUI.showOtherLevels, activeLevelIndex]);
+
+  useEffect(() => {
+    if (!isHouseDesigner) return;
+    if (activeRooms.length === 0) return;
+    if (!selectedHouseRoomId || !activeRooms.some((r) => r.id === selectedHouseRoomId)) {
+      setSelectedHouseRoomId(activeRooms[0].id);
+    }
+  }, [isHouseDesigner, activeRooms, selectedHouseRoomId]);
+
+  useEffect(() => {
+    if (!isHouseDesigner || !controlsRef.current || renderedHouseRooms.length === 0) return;
+    const xs = renderedHouseRooms.map((r) => Number(r.x || 0));
+    const zs = renderedHouseRooms.map((r) => Number(r.z || 0));
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    const radius = Math.max(8, Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
+    controlsRef.current.target.set(cx, 0.6, cz);
+    if (controlsRef.current.object) {
+      controlsRef.current.object.position.set(cx + radius, radius * 0.8, cz + radius);
+    }
+    controlsRef.current.update();
+  }, [isHouseDesigner, activeLevelId, renderedHouseRooms]);
 
   // ✅ NEW (requested): format dims for right panel list
   const formatDims = useCallback((item) => {
@@ -1291,14 +1382,15 @@ export default function ThreeScene() {
 
   const isPositionValid = useCallback(
     (position, dimensions, itemId = null) => {
-      if (!roomDimensions) return false;
+      const bounds = isHouseDesigner ? effectiveRoomDimensions : roomDimensions;
+      if (!bounds) return false;
 
       const [x, , z] = position;
       const fWidth = dimensions.width ?? 1;
       const fDepth = dimensions.depth ?? 1;
 
-      const halfWidth = roomDimensions.width / 2;
-      const halfDepth = roomDimensions.depth / 2;
+      const halfWidth = bounds.width / 2;
+      const halfDepth = bounds.depth / 2;
 
       if (Math.abs(x) + fWidth / 2 > halfWidth || Math.abs(z) + fDepth / 2 > halfDepth) return false;
 
@@ -1311,7 +1403,7 @@ export default function ThreeScene() {
         return Math.abs(x - ix) < fWidth / 2 + iw / 2 && Math.abs(z - iz) < fDepth / 2 + id / 2;
       });
     },
-    [roomDimensions, furniture]
+    [roomDimensions, furniture, isHouseDesigner, effectiveRoomDimensions]
   );
 
   const addFurniture = useCallback(
@@ -1407,7 +1499,7 @@ export default function ThreeScene() {
     localStorage.removeItem("roomDesign");
   }, []);
 
-  if (!roomDimensions) {
+  if (!isHouseDesigner && !roomDimensions) {
     return (
       <RoomSetup
         onRoomCreated={(dims) => {
@@ -1494,6 +1586,101 @@ export default function ThreeScene() {
             <div style={{ width: 32, height: 32, background: THEME.colors.primary, borderRadius: 8 }}></div>
             <h1 style={{ margin: 0, fontSize: "1.25rem", fontWeight: 700 }}>Room Designer</h1>
           </div>
+          <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 14 }}>
+            HouseDesigner: <b>{isHouseDesigner ? 'ON' : 'OFF'}</b>
+          </div>
+
+          {isHouseDesigner && (
+            <div style={{ marginBottom: 24 }}>
+              <h3 style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, marginBottom: 12 }}>HOUSE</h3>
+              <div style={{ display: 'grid', gap: 8 }}>
+                <button
+                  style={{ ...BUTTON_STYLES.secondary }}
+                  onClick={() => {
+                    const count = activeRooms.length + 1;
+                    useHouseStore.getState().addRoom(activeLevelId, {
+                      name: `Room ${count}`,
+                      x: (count - 1) * 1.5,
+                      z: 0,
+                      width: 5,
+                      depth: 5,
+                    });
+                  }}
+                >
+                  + Add Room
+                </button>
+                <button
+                  style={{ ...BUTTON_STYLES.secondary }}
+                  disabled={!activeHouseRoom}
+                  onClick={() => {
+                    if (!activeHouseRoom) return;
+                    useHouseStore.getState().updateRoom(activeLevelId, {
+                      id: activeHouseRoom.id,
+                      rotation: Number(activeHouseRoom.rotation || 0) + Math.PI / 2,
+                    });
+                  }}
+                >
+                  Rotate Room
+                </button>
+                <button
+                  style={{ ...BUTTON_STYLES.secondary }}
+                  disabled={!activeHouseRoom || activeRooms.length <= 1}
+                  onClick={() => {
+                    if (!activeHouseRoom) return;
+                    useHouseStore.getState().removeRoom(activeLevelId, activeHouseRoom.id);
+                  }}
+                >
+                  Delete Selected Room
+                </button>
+
+                {flags.enableLevels && (
+                  <>
+                    <select
+                      value={activeLevelId || ''}
+                      onChange={(e) => {
+                        useHouseStore.getState().setActiveLevel(e.target.value);
+                        setSelectedHouseRoomId(null);
+                      }}
+                      style={{ padding: 8, borderRadius: 8, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: 'white' }}
+                    >
+                      {houseLevels.map((l) => (
+                        <option key={l.id} value={l.id} style={{ color: '#111' }}>{l.name}</option>
+                      ))}
+                    </select>
+                    <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => useHouseStore.getState().addLevel({ name: `Level ${houseLevels.length + 1}` })}>
+                      + Add Level
+                    </button>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={!!houseUI.showOtherLevels}
+                        onChange={(e) => useHouseStore.getState().setHouseUI({ showOtherLevels: e.target.checked })}
+                      />
+                      Show other floors (ghost)
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={!!houseUI.hideUpperLevels}
+                        onChange={(e) => useHouseStore.getState().setHouseUI({ hideUpperLevels: e.target.checked })}
+                      />
+                      Hide upper floors
+                    </label>
+                  </>
+                )}
+
+                {flags.enableStairs && houseLevels.length >= 2 && (
+                  <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => useHouseStore.getState().addStair(activeLevelId, { position: { x: 0, z: 0 } })}>
+                    + Add Stairs
+                  </button>
+                )}
+
+                <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => setShowHouseDebug((v) => !v)}>
+                  {showHouseDebug ? 'Hide' : 'Show'} House Debug
+                </button>
+              </div>
+            </div>
+          )}
 
           <div style={{ display: "flex", background: "rgba(0,0,0,0.2)", borderRadius: THEME.radius.md, padding: 4, marginBottom: 24 }}>
             <button
@@ -1799,18 +1986,33 @@ export default function ThreeScene() {
 
         {/* CANVAS AREA */}
         <div style={{ width: "100%", height: "100%", paddingLeft: sidebarWidth }}>
+          {isHouseDesigner && designMode === 'floorplan' && flags.enable2DPlan && (
+            <div style={{ position: 'absolute', inset: 0, left: sidebarWidth, zIndex: 1500 }}>
+              <Plan2D />
+            </div>
+          )}
+
+          {isHouseDesigner && showHouseDebug && (
+            <div style={{ position: 'absolute', top: 10, left: sidebarWidth + 10, zIndex: 1800, background: 'rgba(0,0,0,0.75)', color: '#fff', padding: 10, borderRadius: 8, fontSize: 12 }}>
+              <div>activeLevelId: {activeLevelId}</div>
+              <div>levels: {houseLevels.length}</div>
+              <div>rooms(active): {activeRooms.length}</div>
+              <div>renderedRooms(3D): {renderedHouseRooms.length}</div>
+            </div>
+          )}
+
           <Canvas
             style={{ width: "100%", height: "100%", display: "block" }}
             camera={
               designMode === "floorplan"
                 ? { position: [0, 10, 0], fov: 60, rotation: [-Math.PI / 2, 0, 0] }
-                : { position: [roomDimensions.width + 2, roomDimensions.height + 2, roomDimensions.depth + 2], fov: 60 }
+                : { position: [effectiveRoomDimensions.width + 2, effectiveRoomDimensions.height + 2, effectiveRoomDimensions.depth + 2], fov: 60 }
             }
           >
-            {designMode === "floorplan" ? (
+            {designMode === "floorplan" && !(isHouseDesigner && flags.enable2DPlan) ? (
               <>
                 <ambientLight intensity={1} />
-                <FloorPlanView dimensions={roomDimensions} showMeasurements={showMeasurements} roomDimensions={roomDimensions} />
+                <FloorPlanView dimensions={effectiveRoomDimensions} showMeasurements={showMeasurements} roomDimensions={effectiveRoomDimensions} />
 
                 {furniture.map((item) => (
                   <FloorPlanFurnitureItem
@@ -1831,7 +2033,17 @@ export default function ThreeScene() {
                 <directionalLight position={[10, 10, 5]} intensity={1.5} castShadow />
                 <pointLight position={[-10, 10, -10]} intensity={0.8} />
 
-                <Room dimensions={roomDimensions} />
+                {isHouseDesigner ? (
+                  renderedHouseRooms.map((room) => (
+                    <group key={`${room.__levelId}_${room.id}`} position={[Number(room.x || 0), room.__elevationY, Number(room.z || 0)]}>
+                      {room.__ghost
+                        ? <GhostRoomOutline room={room} />
+                        : <Room dimensions={{ width: room.width, depth: room.depth, height: room.__height }} />}
+                    </group>
+                  ))
+                ) : (
+                  <Room dimensions={effectiveRoomDimensions} />
+                )}
 
                 {furniture.map((item) => (
                   <FurnitureItem

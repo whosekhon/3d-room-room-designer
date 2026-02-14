@@ -58,3 +58,80 @@ enableRoomSnap: false
 ```bash
 npm test -- --watch=false src/plan/SnapEngine.test.js
 ```
+
+## AI reliability + learning system
+
+The AI assistant now has an isolated hardening pipeline under `src/ai/*` and keeps core furniture/render logic untouched.
+
+### What was added
+
+- **Strict JSON contract** with schema instructions in prompts (`src/aiPrompts.js` + `src/ai/schema.js`)
+- **Safe JSON parsing + repair** (`src/ai/jsonSafeParse.js`)
+  - direct parse
+  - fence/substring cleanup parse
+  - one repair LLM call
+  - fallback compiler if still invalid
+- **Deterministic design compiler** (`src/ai/designCompiler.js`)
+  - expands counts
+  - clamps within room bounds
+  - avoids overlaps via AABB checks
+  - fallback placement always produces visible in-room items
+- **Prompt count extraction/correction** (`src/ai/promptParser.js`)
+- **Local learning (no model training)**
+  - experiences + failures are stored only in browser localStorage (`src/ai/experienceLogger.js`)
+  - retrieval injects similar examples + avoid-mistakes hints (`src/ai/retrieval.js`)
+
+### Feature flags
+
+In `src/featureFlags.js`:
+
+- `enableAIHardening: true` (default ON)
+- `enableAIDebug: false` (default OFF)
+
+### AI debug UX
+
+In the AI modal:
+
+- shows active model name
+- shows JSON parse status (`success`, `repair`, `fallback`)
+- **Copy raw AI output** button
+- **Clear AI history** button (experiences + failures)
+
+### Overflow confirmation + unplaced list
+
+AI now includes a room-capacity estimator (`src/ai/capacity.js`) to detect likely overcrowding:
+
+- computes room area, occupied area, requested area, and density
+- thresholds:
+  - `HARD_LIMIT_COUNT` (default `25`)
+  - `DENSITY_WARN` (default `0.55`)
+  - `DENSITY_HARD` (default `0.75`)
+
+When triggered, AI shows a confirmation flow before placement:
+
+- **Replace current setup** (clear current items, then apply)
+- **Add to current setup** (fit as many as possible without overlap)
+- **Place anyway** (allow overlap when necessary)
+- **Cancel** (do nothing)
+
+If everything cannot fit, remaining entries go into an **Unplaced items** list in the AI modal.
+
+### Visible local learning (no model training)
+
+Learning is local “experience replay”, not model training:
+
+- stores compact local experiences in `roomDesigner.ai.experiences.v1`
+- retrieves top similar examples by prompt/counts/room-size bucket
+- injects “Example successful layouts” and “avoid past failures” hints into prompts
+
+UI indicators:
+
+- `Learning: ON/OFF`
+- `Examples used: N`
+- `View learning log` (last 10 summaries)
+- `Clear learning data`
+
+Feature flags:
+
+- `enableAIOverflowConfirm: true`
+- `enableAILearning: true`

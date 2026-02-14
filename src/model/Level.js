@@ -13,7 +13,9 @@ import { getRoomWalls, getRoomAABB, cloneRoom } from './Room.js';
 export function createLevel(id, { 
   name = 'Ground Floor', 
   floor = 0,
+  elevationY = floor * 2.8,
   rooms = [],
+  stairs = [],
   height = 2.5,
   color = '#ffffff',
 } = {}) {
@@ -21,7 +23,9 @@ export function createLevel(id, {
     id,
     name,
     floor,          // Floor number (0 = ground, 1 = first floor, etc.)
+    elevationY,
     rooms,          // Array of Room objects
+    stairs,
     height,         // Ceiling height in meters
     color,          // Visual color for this level
   };

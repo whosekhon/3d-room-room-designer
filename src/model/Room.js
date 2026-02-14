@@ -29,8 +29,12 @@ export function createRoom(id, {
   z = 0, 
   width = 5, 
   depth = 5, 
+  length = depth,
+  height = 2.5,
   name = 'Room',
   rotation = ROOM_ROTATIONS.ROT_0,
+  rotationY = rotation,
+  wallThickness = 0.1,
   walls = [WALL_TYPES.NONE, WALL_TYPES.NONE, WALL_TYPES.NONE, WALL_TYPES.NONE],
   color = '#e0e0e0',
 } = {}) {
@@ -39,9 +43,14 @@ export function createRoom(id, {
     name,
     x,          // Center X position (meters)
     z,          // Center Z position (meters)
+    position: { x, z },
     width,      // Width in X direction (meters)
     depth,      // Depth in Z direction (meters)
+    length,
+    height,
     rotation,   // Rotation in degrees (0, 90, 180, 270)
+    rotationY,
+    wallThickness,
     walls,      // Wall types [N, E, S, W]
     color,      // Visual color
     furniture: [], // Furniture instances in this room

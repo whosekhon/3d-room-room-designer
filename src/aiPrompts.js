@@ -1,8 +1,20 @@
 // src/aiPrompts.js
-export const getAIPrompt = (userInput, roomDimensions, memoryContext = '') => {
+export const getAIPrompt = (userInput, roomDimensions, context = {}) => {
+  const {
+    memoryContext = '',
+    schemaSnippet = '',
+    examplesText = '',
+    avoidText = '',
+    requestedCounts = {},
+  } = context;
+
+  const countsText = Object.keys(requestedCounts).length
+    ? `Requested exact counts: ${Object.entries(requestedCounts).map(([k, v]) => `${v} ${k}`).join(', ')}`
+    : 'Requested exact counts: none explicitly provided.';
+
   return `
 You are a JSON-only API for interior room layout generation.
-You must return STRICT RAW JSON only (no markdown, no prose outside JSON).
+Return ONLY valid JSON. No markdown. No text before/after.
 
 Rules:
 1. "Design": Create a full layout.
@@ -12,17 +24,28 @@ Rules:
 5. Keep all floor furniture at y=0.
 6. Allowed furniture types: table, chair, wardrobe, bed, sofa, bookshelf, window, door, curtain, rug, art, lamp, ceilingLight, plant, tv, mirror, console, ottoman, nightstand.
 7. Keep dimensions realistic and within room bounds.
+8. All positions are in meters and must fit room width/length.
+9. Do not output explanations outside JSON.
 
-// STRUCTURAL TEMPLATE (Do not copy values, only format):
-// { "furniture": [ { "type": "chair", "position": [1,0,1], "dimensions": {"width":0.5,"depth":0.5} } ], "explanation": "..." }
+${schemaSnippet}
 
 Request: "${userInput}"
 Room Size: ${roomDimensions.width}m x ${roomDimensions.depth}m.
+${countsText}
 ${memoryContext ? `
 Memory from past feedback (follow successful patterns, avoid rejected ones):
 ${memoryContext}
 ` : ''}
+${examplesText ? `
+Here are examples of how the user placed similar furniture; follow this style:
+${examplesText}
+` : ''}
+${avoidText ? `
+Avoid these mistakes:
+${avoidText}
+` : ''}
 
+Output JSON object with top-level keys: roomId (optional), items (required array).
 RAW JSON ONLY:
 `;
 };

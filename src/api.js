@@ -31,3 +31,29 @@ api.interceptors.request.use(
 );
 
 export default api;
+
+export const OLLAMA_BASE_URL = process.env.REACT_APP_OLLAMA_URL || 'http://localhost:11434';
+
+export async function ollamaGenerate({ model, prompt, stream = false, options = {} }) {
+  const response = await fetch(`${OLLAMA_BASE_URL}/api/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      prompt,
+      stream,
+      options,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Ollama request failed with status ${response.status}`);
+  }
+
+  return response;
+}
+
+export async function ollamaGenerateJSON({ model, prompt, options = {} }) {
+  const response = await ollamaGenerate({ model, prompt, stream: false, options });
+  return response.json();
+}

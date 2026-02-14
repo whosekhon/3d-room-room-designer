@@ -5,6 +5,7 @@
 
 import { create } from 'zustand';
 import { createHouse, HOUSE_MODES } from '../model/House';
+import { isSafeMode } from '../featureFlags';
 
 const STORAGE_KEY = 'roomDesigner.house.v3';
 const LEGACY_ROOM_KEY = 'roomDesigner.rooms';
@@ -25,6 +26,47 @@ function createDefaultState() {
   return {
     ...createHouse(),
     movingDraft: null,
+  };
+}
+
+function withSafeHouseDefaults(state) {
+  const base = createDefaultState();
+  const levels = Array.isArray(state.levels) && state.levels.length > 0
+    ? state.levels
+    : base.levels;
+
+  const normalizedLevels = levels.map((level, idx) => ({
+    ...level,
+    elevationY: Number.isFinite(level.elevationY) ? level.elevationY : ((Number.isFinite(level.floor) ? level.floor : idx) * 2.8),
+    stairs: Array.isArray(level.stairs) ? level.stairs : [],
+    rooms: Array.isArray(level.rooms) && level.rooms.length > 0
+      ? level.rooms
+      : [{
+          id: `room_${idx + 1}`,
+          name: `Room ${idx + 1}`,
+          x: 0,
+          z: 0,
+          width: 8,
+          depth: 8,
+          rotation: 0,
+          color: '#e0e0e0',
+          walls: ['interior', 'interior', 'interior', 'interior'],
+          furniture: [],
+        }],
+  }));
+
+  return {
+    ...state,
+    levels: normalizedLevels,
+    activeLevelId: state.activeLevelId || normalizedLevels[0].id,
+    settings: {
+      ...base.settings,
+      ...(state.settings || {}),
+    },
+    ui: {
+      ...base.ui,
+      ...(state.ui || {}),
+    },
   };
 }
 
@@ -108,13 +150,19 @@ function migrateFromLegacyIfNeeded() {
 }
 
 function loadInitialState() {
+  if (isSafeMode()) {
+    return createDefaultState();
+  }
+
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
       return {
-        ...createDefaultState(),
-        ...parsed,
+        ...withSafeHouseDefaults({
+          ...createDefaultState(),
+          ...parsed,
+        }),
         movingDraft: null,
       };
     }
@@ -154,9 +202,11 @@ export const useHouseStore = create((set, get) => ({
             id: levelId,
             name: levelOptions.name || `Floor ${state.levels.length}`,
             floor: Number.isFinite(levelOptions.floor) ? levelOptions.floor : state.levels.length,
+            elevationY: Number.isFinite(levelOptions.elevationY) ? levelOptions.elevationY : state.levels.length * 2.8,
             height: Number.isFinite(levelOptions.height) ? levelOptions.height : 2.5,
             color: levelOptions.color || '#ffffff',
             rooms: [],
+            stairs: [],
           },
         ],
         activeLevelId: levelId,
@@ -200,9 +250,17 @@ export const useHouseStore = create((set, get) => ({
           name: roomData.name || `Room ${rooms.length + 1}`,
           x: Number.isFinite(roomData.x) ? roomData.x : 0,
           z: Number.isFinite(roomData.z) ? roomData.z : 0,
+          position: {
+            x: Number.isFinite(roomData.x) ? roomData.x : 0,
+            z: Number.isFinite(roomData.z) ? roomData.z : 0,
+          },
           width: Number.isFinite(roomData.width) ? roomData.width : 5,
           depth: Number.isFinite(roomData.depth) ? roomData.depth : 5,
+          length: Number.isFinite(roomData.depth) ? roomData.depth : 5,
+          height: Number.isFinite(roomData.height) ? roomData.height : 2.5,
           rotation: Number.isFinite(roomData.rotation) ? roomData.rotation : 0,
+          rotationY: Number.isFinite(roomData.rotation) ? roomData.rotation : 0,
+          wallThickness: Number.isFinite(roomData.wallThickness) ? roomData.wallThickness : 0.1,
           walls: Array.isArray(roomData.walls) ? roomData.walls : ['interior', 'interior', 'interior', 'interior'],
           color: roomData.color || '#e0e0e0',
           furniture: Array.isArray(roomData.furniture) ? roomData.furniture : [],
@@ -220,6 +278,54 @@ export const useHouseStore = create((set, get) => ({
         if (rooms.length <= 1) return rooms;
         return rooms.filter((room) => room.id !== roomId);
       });
+      persistState(next);
+      return next;
+    });
+  },
+
+  addStair: (levelId, stairData = {}) => {
+    const stairId = stairData.id || nowId('stair');
+    set((state) => {
+      const targetIndex = state.levels.findIndex((l) => l.id === levelId);
+      if (targetIndex === -1) return state;
+      const nextLevels = state.levels.map((level, idx) => {
+        if (idx !== targetIndex) return level;
+        const toLevel = state.levels[targetIndex + 1]?.id || stairData.toLevelId || null;
+        if (!toLevel) return level;
+        return {
+          ...level,
+          stairs: [
+            ...(level.stairs || []),
+            {
+              id: stairId,
+              fromLevelId: level.id,
+              toLevelId: toLevel,
+              position: stairData.position || { x: 0, z: 0 },
+              rotationY: Number.isFinite(stairData.rotationY) ? stairData.rotationY : 0,
+              width: Number.isFinite(stairData.width) ? stairData.width : 1.2,
+              steps: Number.isFinite(stairData.steps) ? stairData.steps : 12,
+              openingSize: Number.isFinite(stairData.openingSize) ? stairData.openingSize : 2.5,
+            },
+          ],
+        };
+      });
+
+      const next = { ...state, levels: nextLevels };
+      persistState(next);
+      return next;
+    });
+    return stairId;
+  },
+
+  setHouseUI: (uiPatch = {}) => {
+    set((state) => {
+      const next = {
+        ...state,
+        ui: {
+          ...(state.ui || {}),
+          ...uiPatch,
+        },
+      };
       persistState(next);
       return next;
     });
@@ -289,6 +395,7 @@ export const useHouseStore = create((set, get) => ({
   },
 
   migrateLegacyData: () => {
+    if (isSafeMode()) return;
     const existing = localStorage.getItem(STORAGE_KEY);
     if (existing) return;
 

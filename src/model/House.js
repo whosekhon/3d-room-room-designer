@@ -7,7 +7,6 @@
 
 import { createLevel, cloneLevel, getLevelAABB, addRoomToLevel, removeRoomFromLevel, updateRoomInLevel } from './Level.js';
 import { createRoom } from './Room.js';
-import { createConnection } from './Connection.js';
 
 // House modes
 export const HOUSE_MODES = {
@@ -49,6 +48,14 @@ export function createHouse() {
     connections: [],
     mode: HOUSE_MODES._3D,
     activeLevelId: groundFloorId,
+    settings: {
+      gridSize: 0.5,
+      snapTolerance: 0.15,
+    },
+    ui: {
+      showOtherLevels: false,
+      hideUpperLevels: false,
+    },
   };
 }
 
