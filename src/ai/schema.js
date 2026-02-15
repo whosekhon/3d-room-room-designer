@@ -1,3 +1,5 @@
+import { canonicalizeFurnitureType } from './promptParser';
+
 const ALLOWED_TYPES = [
   'table',
   'chair',
@@ -18,6 +20,10 @@ const ALLOWED_TYPES = [
   'console',
   'ottoman',
   'nightstand',
+  'desk',
+  'bench',
+  'stool',
+  'laptop',
 ];
 
 const TYPE_SET = new Set(ALLOWED_TYPES.map((t) => t.toLowerCase()));
@@ -76,7 +82,8 @@ export function validateAIResponseSchema(input) {
     }
 
     const rawType = String(item.type || '').trim().toLowerCase();
-    if (!rawType || !TYPE_SET.has(rawType)) {
+    const canonicalType = canonicalizeFurnitureType(rawType) || rawType;
+    if (!canonicalType || !TYPE_SET.has(canonicalType)) {
       return { success: false, error: `Item ${i} has invalid type "${item.type}".` };
     }
 
@@ -96,7 +103,7 @@ export function validateAIResponseSchema(input) {
     const length = item.length == null ? null : toFiniteNumber(item.length);
 
     items.push({
-      type: rawType,
+      type: canonicalType,
       count,
       x,
       z,
@@ -123,7 +130,7 @@ JSON schema:
   "roomId": "string (optional)",
   "items": [
     {
-      "type": "table|chair|wardrobe|bed|sofa|bookshelf|window|door|curtain|rug|art|lamp|ceilingLight|plant|tv|mirror|console|ottoman|nightstand",
+      "type": "table|chair|wardrobe|bed|sofa|bookshelf|window|door|curtain|rug|art|lamp|ceilingLight|plant|tv|mirror|console|ottoman|nightstand|desk|bench|stool|laptop",
       "count": "number optional (>=1)",
       "x": "number optional",
       "z": "number optional",

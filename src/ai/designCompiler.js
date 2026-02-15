@@ -25,6 +25,10 @@ const DEFAULT_DIMS = {
   console: { width: 1.2, height: 0.8, depth: 0.4 },
   ottoman: { width: 0.6, height: 0.4, depth: 0.6 },
   nightstand: { width: 0.5, height: 0.6, depth: 0.4 },
+  desk: { width: 1.4, height: 0.78, depth: 0.7 },
+  bench: { width: 1.2, height: 0.5, depth: 0.5 },
+  stool: { width: 0.45, height: 0.75, depth: 0.45 },
+  laptop: { width: 0.35, height: 0.04, depth: 0.25 },
 };
 
 function normalizeRoom(roomDimensions) {

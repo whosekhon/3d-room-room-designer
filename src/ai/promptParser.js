@@ -1,42 +1,76 @@
 const TYPE_ALIASES = {
   table: 'table',
   tables: 'table',
+  tablecross: 'table',
+  tableround: 'table',
+  tablecoffee: 'table',
   chair: 'chair',
   chairs: 'chair',
+  chairmoderncushion: 'chair',
+  chairdesk: 'chair',
   bed: 'bed',
   beds: 'bed',
+  beddouble: 'bed',
+  bedsingle: 'bed',
   sofa: 'sofa',
   sofas: 'sofa',
+  loungesofa: 'sofa',
+  loungedesignsofa: 'sofa',
   wardrobe: 'wardrobe',
   wardrobes: 'wardrobe',
+  closet: 'wardrobe',
   bookshelf: 'bookshelf',
   bookshelves: 'bookshelf',
+  bookcase: 'bookshelf',
+  bookcaseclosedwide: 'bookshelf',
   lamp: 'lamp',
   lamps: 'lamp',
+  lamproundfloor: 'lamp',
   plant: 'plant',
   plants: 'plant',
+  pottedplant: 'plant',
   rug: 'rug',
   rugs: 'rug',
+  rugrectangle: 'rug',
   tv: 'tv',
+  television: 'tv',
+  televisionmodern: 'tv',
   mirror: 'mirror',
   mirrors: 'mirror',
+  bathroommirror: 'mirror',
   console: 'console',
   consoles: 'console',
+  sidetabledrawers: 'console',
   ottoman: 'ottoman',
   ottomans: 'ottoman',
   nightstand: 'nightstand',
   nightstands: 'nightstand',
+  desk: 'desk',
+  desks: 'desk',
+  bench: 'bench',
+  benches: 'bench',
+  stool: 'stool',
+  stools: 'stool',
+  laptop: 'laptop',
+  laptops: 'laptop',
+  doorwayopen: 'door',
+  doorway: 'door',
 };
+
+export function canonicalizeFurnitureType(token = '') {
+  const key = String(token || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return TYPE_ALIASES[key] || null;
+}
 
 export function extractRequestedCounts(prompt = '') {
   const text = String(prompt || '').toLowerCase();
   const counts = {};
-  const regex = /(\d+)\s+([a-zA-Z]+)/g;
+  const regex = /(\d+)\s+([a-zA-Z0-9_-]+)/g;
 
   let match = regex.exec(text);
   while (match) {
     const amount = Number(match[1]);
-    const token = TYPE_ALIASES[match[2]];
+    const token = canonicalizeFurnitureType(match[2]);
     if (token && Number.isFinite(amount) && amount > 0) {
       counts[token] = (counts[token] || 0) + Math.floor(amount);
     }

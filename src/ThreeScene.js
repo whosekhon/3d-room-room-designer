@@ -11,7 +11,8 @@ import {
 import { EffectComposer, Bloom, SSAO, Vignette, ToneMapping } from "@react-three/postprocessing";
 import {
   Table, Chair, Wardrobe, Bed, Window, Door, Sofa, Bookshelf,
-  Curtain, Rug, Art, Lamp, CeilingLight, Plant, TV, Mirror, Console, Ottoman, Nightstand
+  Curtain, Rug, Art, Lamp, CeilingLight, Plant, TV, Mirror, Console, Ottoman, Nightstand,
+  Desk, Bench, Stool, Laptop
 } from "./Furniture";
 import AIAssistant from "./AIAssistant";
 import { useAuth } from "./auth/AuthContext";
@@ -761,6 +762,10 @@ const FloorPlanFurnitureItem = React.memo(({ item, isSelected, onSelect, onPosit
     case "tv": color = "#111"; break;
     case "mirror": color = "#C0C0C0"; break;
     case "curtain": color = "#800000"; break;
+    case "desk": color = "#6b4f2a"; break;
+    case "bench": color = "#a16207"; break;
+    case "stool": color = "#b45309"; break;
+    case "laptop": color = "#1f2937"; break;
     default:
       if (item.type) color = "#888"; // distinct color for others
       break;
@@ -1120,6 +1125,10 @@ const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate
       case "console": return () => <Console dimensions={item.dimensions} />;
       case "ottoman": return () => <Ottoman dimensions={item.dimensions} />;
       case "nightstand": return () => <Nightstand dimensions={item.dimensions} />;
+      case "desk": return () => <Desk dimensions={item.dimensions} />;
+      case "bench": return () => <Bench dimensions={item.dimensions} />;
+      case "stool": return () => <Stool dimensions={item.dimensions} />;
+      case "laptop": return () => <Laptop dimensions={item.dimensions} />;
 
       default:
         return () => <Table dimensions={item.dimensions} />;
@@ -1205,6 +1214,7 @@ export default function ThreeScene() {
   // ✅ NEW (requested): right panel collapse toggle
   const [showFurniturePanel, setShowFurniturePanel] = useState(true);
   const [showHouseDebug, setShowHouseDebug] = useState(false);
+  const [showHouseBuilder, setShowHouseBuilder] = useState(true);
   const [selectedHouseRoomId, setSelectedHouseRoomId] = useState(null);
   const [houseSnapshot, setHouseSnapshot] = useState(() => (isHouseDesigner ? useHouseStore.getState() : null));
 
@@ -1376,6 +1386,10 @@ export default function ThreeScene() {
       console: { width: 1.2, height: 0.8, depth: 0.4 },
       ottoman: { width: 0.6, height: 0.4, depth: 0.6 },
       nightstand: { width: 0.5, height: 0.6, depth: 0.4 },
+      desk: { width: 1.4, height: 0.78, depth: 0.7 },
+      bench: { width: 1.2, height: 0.5, depth: 0.5 },
+      stool: { width: 0.45, height: 0.75, depth: 0.45 },
+      laptop: { width: 0.35, height: 0.04, depth: 0.25 },
     };
     return defaults[type] || defaults.table;
   }, []);
@@ -1590,10 +1604,45 @@ export default function ThreeScene() {
             HouseDesigner: <b>{isHouseDesigner ? 'ON' : 'OFF'}</b>
           </div>
 
+          <div style={{ marginBottom: 16 }}>
+            <button
+              style={{
+                ...BUTTON_STYLES.secondary,
+                width: '100%',
+                background: isHouseDesigner ? 'rgba(16,185,129,0.25)' : 'rgba(255,255,255,0.08)',
+                border: isHouseDesigner ? '1px solid rgba(16,185,129,0.6)' : '1px solid rgba(255,255,255,0.2)',
+              }}
+              onClick={() => {
+                const next = !isHouseDesigner;
+                updateFeatureFlag('enableHouseDesigner', next);
+                updateFeatureFlag('enableHouseStore', next);
+                updateFeatureFlag('enable2DPlan', next);
+                updateFeatureFlag('enableLevels', next);
+                updateFeatureFlag('enableStairs', next);
+              }}
+            >
+              {isHouseDesigner ? '✅ Whole House Mode (Beta): ON' : '⬜ Whole House Mode (Beta): OFF'}
+            </button>
+          </div>
+
           {isHouseDesigner && (
             <div style={{ marginBottom: 24 }}>
-              <h3 style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, marginBottom: 12 }}>HOUSE</h3>
-              <div style={{ display: 'grid', gap: 8 }}>
+              <button
+                style={{
+                  ...BUTTON_STYLES.secondary,
+                  width: '100%',
+                  marginBottom: 10,
+                  justifyContent: 'space-between',
+                  display: 'flex',
+                }}
+                onClick={() => setShowHouseBuilder((v) => !v)}
+              >
+                <span>🏠 House Builder</span>
+                <span>{showHouseBuilder ? '▾' : '▸'}</span>
+              </button>
+
+              {showHouseBuilder && <div style={{ display: 'grid', gap: 8 }}>
+                <h3 style={{ fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, marginBottom: 4 }}>Rooms</h3>
                 <button
                   style={{ ...BUTTON_STYLES.secondary }}
                   onClick={() => {
@@ -1609,6 +1658,15 @@ export default function ThreeScene() {
                 >
                   + Add Room
                 </button>
+                <select
+                  value={selectedHouseRoomId || activeHouseRoom?.id || ''}
+                  onChange={(e) => setSelectedHouseRoomId(e.target.value)}
+                  style={{ padding: 8, borderRadius: 8, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: 'white' }}
+                >
+                  {(activeRooms || []).map((r) => (
+                    <option key={r.id} value={r.id} style={{ color: '#111' }}>{r.name || r.id}</option>
+                  ))}
+                </select>
                 <button
                   style={{ ...BUTTON_STYLES.secondary }}
                   disabled={!activeHouseRoom}
@@ -1633,52 +1691,75 @@ export default function ThreeScene() {
                   Delete Selected Room
                 </button>
 
-                {flags.enableLevels && (
-                  <>
-                    <select
-                      value={activeLevelId || ''}
-                      onChange={(e) => {
-                        useHouseStore.getState().setActiveLevel(e.target.value);
-                        setSelectedHouseRoomId(null);
-                      }}
-                      style={{ padding: 8, borderRadius: 8, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: 'white' }}
-                    >
-                      {houseLevels.map((l) => (
-                        <option key={l.id} value={l.id} style={{ color: '#111' }}>{l.name}</option>
-                      ))}
-                    </select>
-                    <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => useHouseStore.getState().addLevel({ name: `Level ${houseLevels.length + 1}` })}>
-                      + Add Level
-                    </button>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                      <input
-                        type="checkbox"
-                        checked={!!houseUI.showOtherLevels}
-                        onChange={(e) => useHouseStore.getState().setHouseUI({ showOtherLevels: e.target.checked })}
-                      />
-                      Show other floors (ghost)
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                      <input
-                        type="checkbox"
-                        checked={!!houseUI.hideUpperLevels}
-                        onChange={(e) => useHouseStore.getState().setHouseUI({ hideUpperLevels: e.target.checked })}
-                      />
-                      Hide upper floors
-                    </label>
-                  </>
-                )}
+                <h3 style={{ fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, margin: '6px 0 4px' }}>Floors / Levels</h3>
+                <select
+                  value={activeLevelId || ''}
+                  onChange={(e) => {
+                    useHouseStore.getState().setActiveLevel(e.target.value);
+                    setSelectedHouseRoomId(null);
+                  }}
+                  style={{ padding: 8, borderRadius: 8, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: 'white' }}
+                >
+                  {houseLevels.map((l) => (
+                    <option key={l.id} value={l.id} style={{ color: '#111' }}>{l.name}</option>
+                  ))}
+                </select>
+                <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => useHouseStore.getState().addLevel({ name: `Level ${houseLevels.length + 1}` })}>
+                  + Add Level
+                </button>
+                <button
+                  style={{ ...BUTTON_STYLES.secondary }}
+                  disabled={!activeLevelId || houseLevels.length <= 1}
+                  onClick={() => {
+                    if (!activeLevelId || houseLevels.length <= 1) return;
+                    useHouseStore.getState().removeLevel(activeLevelId);
+                  }}
+                >
+                  Delete Active Level
+                </button>
+                <button
+                  style={{ ...BUTTON_STYLES.secondary }}
+                  disabled={!activeLevel}
+                  onClick={() => {
+                    if (!activeLevel) return;
+                    const nextName = window.prompt('Rename level', activeLevel.name || 'Level');
+                    if (!nextName?.trim()) return;
+                    useHouseStore.getState().renameLevel(activeLevel.id, nextName.trim());
+                  }}
+                >
+                  Rename Active Level
+                </button>
 
-                {flags.enableStairs && houseLevels.length >= 2 && (
-                  <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => useHouseStore.getState().addStair(activeLevelId, { position: { x: 0, z: 0 } })}>
-                    + Add Stairs
-                  </button>
-                )}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={!!houseUI.showOtherLevels}
+                    onChange={(e) => useHouseStore.getState().setHouseUI({ showOtherLevels: e.target.checked })}
+                  />
+                  Show other floors (ghost)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={!!houseUI.hideUpperLevels}
+                    onChange={(e) => useHouseStore.getState().setHouseUI({ hideUpperLevels: e.target.checked })}
+                  />
+                  Hide upper floors
+                </label>
+
+                <h3 style={{ fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, margin: '6px 0 4px' }}>Stairs</h3>
+                <button
+                  style={{ ...BUTTON_STYLES.secondary, opacity: houseLevels.length >= 2 ? 1 : 0.5 }}
+                  disabled={houseLevels.length < 2}
+                  onClick={() => useHouseStore.getState().addStair(activeLevelId, { position: { x: 0, z: 0 } })}
+                >
+                  + Add Stairs
+                </button>
 
                 <button style={{ ...BUTTON_STYLES.secondary }} onClick={() => setShowHouseDebug((v) => !v)}>
                   {showHouseDebug ? 'Hide' : 'Show'} House Debug
                 </button>
-              </div>
+              </div>}
             </div>
           )}
 
@@ -1786,7 +1867,7 @@ export default function ThreeScene() {
 
 
             <div style={{ display: "grid", gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              {["table", "chair", "bed", "sofa", "wardrobe", "bookshelf", "window", "door", "curtain", "rug", "art", "plant", "tv", "lamp", "mirror", "console"].map((t) => (
+              {["table", "chair", "bed", "sofa", "wardrobe", "bookshelf", "window", "door", "curtain", "rug", "art", "plant", "tv", "lamp", "mirror", "console", "desk", "bench", "stool", "laptop"].map((t) => (
                 <button
                   key={t}
                   style={{
@@ -1986,7 +2067,7 @@ export default function ThreeScene() {
 
         {/* CANVAS AREA */}
         <div style={{ width: "100%", height: "100%", paddingLeft: sidebarWidth }}>
-          {isHouseDesigner && designMode === 'floorplan' && flags.enable2DPlan && (
+          {isHouseDesigner && designMode === 'floorplan' && (
             <div style={{ position: 'absolute', inset: 0, left: sidebarWidth, zIndex: 1500 }}>
               <Plan2D />
             </div>
@@ -2009,7 +2090,7 @@ export default function ThreeScene() {
                 : { position: [effectiveRoomDimensions.width + 2, effectiveRoomDimensions.height + 2, effectiveRoomDimensions.depth + 2], fov: 60 }
             }
           >
-            {designMode === "floorplan" && !(isHouseDesigner && flags.enable2DPlan) ? (
+            {designMode === "floorplan" && !isHouseDesigner ? (
               <>
                 <ambientLight intensity={1} />
                 <FloorPlanView dimensions={effectiveRoomDimensions} showMeasurements={showMeasurements} roomDimensions={effectiveRoomDimensions} />

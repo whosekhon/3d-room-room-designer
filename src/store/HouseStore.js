@@ -240,6 +240,20 @@ export const useHouseStore = create((set, get) => ({
     });
   },
 
+  renameLevel: (levelId, name) => {
+    if (!levelId || !name?.trim()) return;
+    set((state) => {
+      const next = {
+        ...state,
+        levels: state.levels.map((level) => (
+          level.id === levelId ? { ...level, name: name.trim() } : level
+        )),
+      };
+      persistState(next);
+      return next;
+    });
+  },
+
   addRoom: (levelId, roomData = {}) => {
     const roomId = roomData.id || nowId('room');
     set((state) => {

@@ -22,10 +22,11 @@ Rules:
 3. "Counts": Respect exact numbers (e.g. "4 chairs").
 4. No overlaps or out-of-bounds items.
 5. Keep all floor furniture at y=0.
-6. Allowed furniture types: table, chair, wardrobe, bed, sofa, bookshelf, window, door, curtain, rug, art, lamp, ceilingLight, plant, tv, mirror, console, ottoman, nightstand.
-7. Keep dimensions realistic and within room bounds.
-8. All positions are in meters and must fit room width/length.
-9. Do not output explanations outside JSON.
+6. Allowed furniture types: table, chair, wardrobe, bed, sofa, bookshelf, window, door, curtain, rug, art, lamp, ceilingLight, plant, tv, mirror, console, ottoman, nightstand, desk, bench, stool, laptop.
+7. Normalize model names/aliases to supported types, e.g. bedDouble->bed, chairModernCushion->chair, loungeSofa->sofa, televisionModern->tv, bathroomMirror->mirror, sideTableDrawers->console, doorwayOpen->door.
+8. Keep dimensions realistic and within room bounds.
+9. All positions are in meters and must fit room width/length.
+10. Do not output explanations outside JSON.
 
 ${schemaSnippet}
 
