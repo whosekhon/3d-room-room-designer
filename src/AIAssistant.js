@@ -51,6 +51,10 @@ function buildMemoryContext(feedbackLog) {
   }).join('\n');
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 const AIAssistant = ({ onAIDesign, onClose, roomDimensions }) => {
   const [messages, setMessages] = useState([]);
   const [mode, setMode] = useState('designer');
@@ -132,7 +136,26 @@ ${rawResponse}
     return payload?.response || '';
   }, []);
 
-  const safeApplyItems = useCallback((items) => {
+  const verifyRenderSync = useCallback(async (beforeCount, addedCount) => {
+    // Post-apply verification: confirm same data source used by renderer (roomDesign.furniture)
+    // receives newly added items with valid shape.
+    for (let i = 0; i < 6; i += 1) {
+      await sleep(90);
+      const persisted = getPersistedDesign().furniture || [];
+      const delta = persisted.length - beforeCount;
+      const shapeOk = persisted.every((item) => (
+        item?.id != null
+        && typeof item?.type === 'string'
+        && Array.isArray(item?.position)
+        && Number.isFinite(item.position?.[0])
+        && Number.isFinite(item.position?.[2])
+      ));
+      if (delta >= addedCount && shapeOk) return true;
+    }
+    return false;
+  }, []);
+
+  const safeApplyItems = useCallback(async (items) => {
     const safe = (items || []).map((item, idx) => ({
       id: Date.now() + idx,
       type: item.type,
@@ -147,9 +170,13 @@ ${rawResponse}
       && Number.isFinite(item.position[2])
       && item.dimensions
     ));
+
+    const beforeCount = getPersistedDesign().furniture.length;
     onAIDesign(safe);
-    return safe;
-  }, [onAIDesign]);
+
+    const renderVerified = await verifyRenderSync(beforeCount, safe.length);
+    return { safe, renderVerified };
+  }, [onAIDesign, verifyRenderSync]);
 
   const applyPlacementDecision = useCallback(async (choice, context) => {
     if (!context) return;
@@ -185,9 +212,39 @@ ${rawResponse}
       await new Promise((resolve) => setTimeout(resolve, 30));
     }
 
-    const placed = safeApplyItems(compiled.items || []);
+    const { safe: placed, renderVerified } = await safeApplyItems(compiled.items || []);
     const leftovers = compiled.unplacedItems || [];
     setUnplacedItems(leftovers);
+
+    if (!renderVerified) {
+      recordFailureEvent({
+        prompt: promptText,
+        rawOutput: JSON.stringify(design || {}),
+        reason: 'AI placement failed post-apply render verification.',
+      });
+
+      const fallbackCompiled = compileFallbackFromPrompt({
+        requestedCounts,
+        roomDimensions,
+        existingFurniture: getPersistedDesign().furniture,
+        allowOverlapWhenNecessary: choice === 'place_anyway',
+      });
+
+      const fallbackResult = await safeApplyItems(fallbackCompiled.items || []);
+      setError('AI placement failed to render; fallback used.');
+      setTimeout(() => setError(null), 3000);
+
+      setMessages((prev) => [...prev, {
+        id: Date.now() + 1,
+        role: 'assistant',
+        content: `AI placement failed to render; fallback used (${fallbackResult.safe.length} items).`,
+        mode: 'designer',
+        sourcePrompt: promptText,
+      }]);
+
+      setPendingConfirm(null);
+      return;
+    }
 
     if (leftovers.length > 0 && choice === 'add') {
       setError(`Some items couldn’t fit; added to Unplaced list (${leftovers.length}).`);

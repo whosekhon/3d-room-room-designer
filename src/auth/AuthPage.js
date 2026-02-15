@@ -343,6 +343,31 @@ export default function AuthPage({
     setMode(initialMode === 'signup' ? 'signup' : 'login');
   }, [initialMode]);
 
+  useEffect(() => {
+    // Allow normal mouse-wheel scrolling while auth screen is mounted.
+    const html = document.documentElement;
+    const body = document.body;
+    const root = document.getElementById('root');
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevRootOverflow = root ? root.style.overflow : '';
+
+    html.style.overflow = 'auto';
+    body.style.overflow = 'auto';
+    if (root) root.style.overflow = 'auto';
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      if (root) root.style.overflow = prevRootOverflow;
+    };
+  }, []);
+
+  const scrollDown = () => {
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  };
+
   return (
     <div className={styles.page}>
       <CursorParallaxBackground />
@@ -360,6 +385,17 @@ export default function AuthPage({
           onSocial={onSocial}
         />
       </main>
+
+      <button
+        type="button"
+        className={styles.scrollDownBtn}
+        onClick={scrollDown}
+        aria-label="Scroll down"
+      >
+        Scroll down ↓
+      </button>
+
+      <div className={styles.pageBottomSpacer} aria-hidden="true" />
     </div>
   );
 }
