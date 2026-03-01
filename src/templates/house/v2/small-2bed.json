@@ -1,0 +1,51 @@
+{
+  "id": "house-small-2bed-v2",
+  "name": "Small 2-Bed House",
+  "mode": "house",
+  "version": "2",
+  "thumbnail": "home-small-2bed.svg",
+  "data": {
+    "name": "Small 2-Bed House",
+    "materials": { "floor": "oak", "wall": "warmWhite" },
+    "levels": [
+      {
+        "id": "floor_0",
+        "name": "Ground Floor",
+        "floor": 0,
+        "elevationY": 0,
+        "height": 2.8,
+        "stairs": [
+          {
+            "id": "stair_0",
+            "fromLevelId": "floor_0",
+            "toLevelId": "floor_1",
+            "position": { "x": 0.2, "z": 0.6 },
+            "rotationY": 0,
+            "width": 1.2,
+            "steps": 13,
+            "openingSize": 2.6
+          }
+        ],
+        "rooms": [
+          { "id": "r_living", "name": "Living", "x": -2.2, "z": 0, "width": 5.2, "depth": 4.8, "rotation": 0, "materials": { "floor": "oak", "wall": "warmWhite" } },
+          { "id": "r_kitchen", "name": "Kitchen", "x": 2.0, "z": 0, "width": 3.2, "depth": 4.8, "rotation": 0, "materials": { "floor": "tile", "wall": "white" } },
+          { "id": "r_entry", "name": "Entry", "x": -0.2, "z": 3.8, "width": 3.8, "depth": 2.8, "rotation": 0, "materials": { "floor": "tile", "wall": "white" } }
+        ]
+      },
+      {
+        "id": "floor_1",
+        "name": "First Floor",
+        "floor": 1,
+        "elevationY": 2.8,
+        "height": 2.8,
+        "stairs": [],
+        "rooms": [
+          { "id": "r_bed1", "name": "Bedroom 1", "x": -1.6, "z": 0.2, "width": 4.0, "depth": 3.8, "rotation": 0, "materials": { "floor": "walnut", "wall": "beige" } },
+          { "id": "r_bed2", "name": "Bedroom 2", "x": 2.0, "z": 0.2, "width": 3.2, "depth": 3.8, "rotation": 0, "materials": { "floor": "oak", "wall": "warmWhite" } },
+          { "id": "r_bath", "name": "Bathroom", "x": 0.2, "z": 3.4, "width": 2.6, "depth": 2.2, "rotation": 0, "materials": { "floor": "tile", "wall": "gray" } }
+        ]
+      }
+    ]
+  }
+}
+

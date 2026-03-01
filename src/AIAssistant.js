@@ -5,6 +5,7 @@ import { JellyPanel } from './JellyPanel';
 import { getAIPrompt, getChatPrompt } from './aiPrompts';
 import { getFeatureFlags } from './featureFlags';
 import { ollamaGenerate, ollamaGenerateJSON } from './api';
+import { AI_DEFAULT_MODEL } from './ai/modelConfig';
 import { parseAndValidateAIJson } from './ai/jsonSafeParse';
 import { getAISchemaPromptSnippet } from './ai/schema';
 import { extractRequestedCounts, reconcileCountsInDesign } from './ai/promptParser';
@@ -18,7 +19,7 @@ import {
 } from './ai/experienceLogger';
 import { compileDesign, compileFallbackFromPrompt } from './ai/designCompiler';
 
-const AI_MODEL = 'nemotron-mini:latest';
+const AI_MODEL = AI_DEFAULT_MODEL;
 
 function loadFeedbackLog() {
   try {
@@ -419,7 +420,13 @@ ${rawResponse}
       });
     } catch (err) {
       console.error('AI error:', err);
-      setError(`AI request failed: ${err?.message || 'Unknown error'}`);
+      const rawMessage = err?.message || 'Unknown error';
+      const normalized = String(rawMessage).toLowerCase();
+      const memoryError = normalized.includes('out of memory')
+        || normalized.includes('insufficient memory')
+        || normalized.includes('requires more memory')
+        || normalized.includes('cuda out of memory');
+      setError(memoryError ? 'Model requires more memory. Switch model or increase RAM.' : `AI request failed: ${rawMessage}`);
       setMessages((prev) => [...prev, {
         id: Date.now() + 2,
         role: 'assistant',

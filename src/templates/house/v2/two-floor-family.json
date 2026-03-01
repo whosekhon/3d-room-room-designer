@@ -1,0 +1,53 @@
+{
+  "id": "house-two-floor-family-v2",
+  "name": "Family 2-Floor House",
+  "mode": "house",
+  "version": "2",
+  "thumbnail": "home-family-2floor.svg",
+  "data": {
+    "name": "Family 2-Floor House",
+    "materials": { "floor": "oak", "wall": "warmWhite" },
+    "levels": [
+      {
+        "id": "floor_0",
+        "name": "Ground Floor",
+        "floor": 0,
+        "elevationY": 0,
+        "height": 2.8,
+        "stairs": [
+          {
+            "id": "stair_0",
+            "fromLevelId": "floor_0",
+            "toLevelId": "floor_1",
+            "position": { "x": 1.2, "z": -0.2 },
+            "rotationY": 0,
+            "width": 1.25,
+            "steps": 12,
+            "openingSize": 2.6
+          }
+        ],
+        "rooms": [
+          { "id": "r_living", "name": "Living", "x": -2.4, "z": -0.3, "width": 5.4, "depth": 4.8, "rotation": 0, "materials": { "floor": "oak", "wall": "warmWhite" } },
+          { "id": "r_dining", "name": "Dining", "x": 2.4, "z": -0.3, "width": 4.0, "depth": 4.8, "rotation": 0, "materials": { "floor": "oak", "wall": "white" } },
+          { "id": "r_study", "name": "Study", "x": -2.7, "z": 3.5, "width": 2.8, "depth": 2.4, "rotation": 0, "materials": { "floor": "walnut", "wall": "beige" } },
+          { "id": "r_bath0", "name": "Bath", "x": 2.8, "z": 3.4, "width": 2.4, "depth": 2.2, "rotation": 0, "materials": { "floor": "tile", "wall": "gray" } }
+        ]
+      },
+      {
+        "id": "floor_1",
+        "name": "First Floor",
+        "floor": 1,
+        "elevationY": 2.8,
+        "height": 2.8,
+        "stairs": [],
+        "rooms": [
+          { "id": "r_master", "name": "Master", "x": -1.8, "z": -0.2, "width": 4.0, "depth": 3.8, "rotation": 0, "materials": { "floor": "walnut", "wall": "warmWhite" } },
+          { "id": "r_bed2", "name": "Bedroom 2", "x": 2.0, "z": -0.2, "width": 3.3, "depth": 3.8, "rotation": 0, "materials": { "floor": "oak", "wall": "white" } },
+          { "id": "r_bed3", "name": "Bedroom 3", "x": -1.8, "z": 3.1, "width": 3.2, "depth": 2.8, "rotation": 0, "materials": { "floor": "oak", "wall": "beige" } },
+          { "id": "r_bath1", "name": "Bathroom", "x": 2.2, "z": 3.1, "width": 2.6, "depth": 2.8, "rotation": 0, "materials": { "floor": "tile", "wall": "gray" } }
+        ]
+      }
+    ]
+  }
+}
+

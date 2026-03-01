@@ -5,10 +5,19 @@ import { useHouseStore } from './store/HouseStore';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import AuthScreen from './auth/AuthScreen';
 import VerifyEmail from './auth/VerifyEmail';
+import { getHouseTemplateV2ById, isHouseTemplateV2 } from './templates/houseTemplatesV2';
+
+const DEV_BUILD_STAMP = 'phase-a-2026-02-27T22:20Z';
 
 function RouterLike() {
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(`[room-designer] build stamp=${DEV_BUILD_STAMP}`);
+    }
+  }, []);
+
   const path = window.location.pathname;
-  if (path === '/verify') return <VerifyEmail />;
+  if (path === '/verify' || path === '/verify-email') return <VerifyEmail />;
   return <MainGate />;
 }
 
@@ -17,13 +26,61 @@ function MainGate() {
   const flags = useFeatureFlags();
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search || '');
+    const mode = (params.get('mode') || 'room').toLowerCase();
+    const isHouse = mode === 'house';
+
+    updateFeatureFlag('enableHouseDesigner', isHouse);
+    updateFeatureFlag('enableHouseStore', isHouse);
+    updateFeatureFlag('enable2DPlan', isHouse);
+    updateFeatureFlag('enableLevels', isHouse);
+    updateFeatureFlag('enableStairs', isHouse);
+    updateFeatureFlag('enableHousePro', isHouse);
+    updateFeatureFlag('enableWalkthrough', isHouse);
+    updateFeatureFlag('enableSmartWalls', isHouse);
+    updateFeatureFlag('enableHouseTemplatesV2', isHouse);
+    updateFeatureFlag('enableMaterialPresetsV2', isHouse);
+
+    const templateId = params.get('template');
+    if (templateId && isHouse) {
+      const templateV2 = getHouseTemplateV2ById(templateId);
+      if (isHouseTemplateV2(templateV2)) {
+        useHouseStore.getState().loadTemplateV2(templateV2);
+        localStorage.setItem('roomDesign', JSON.stringify(templateV2.data || {}));
+        return;
+      }
+    }
+
+    if (templateId) {
+      try {
+        const raw = localStorage.getItem('roomDesigner.selectedTemplate');
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed && parsed.id === templateId && parsed.data) {
+          localStorage.setItem('roomDesign', JSON.stringify(parsed.data));
+          if (isHouse && String(parsed.data?.version || parsed?.version || '') === '2') {
+            useHouseStore.getState().loadTemplateV2(parsed);
+          }
+        }
+      } catch {
+        // no-op
+      }
+    }
+  }, []);
+
+  useEffect(() => {
     if (!user) return;
     if (flags.enableHouseDesigner || flags.enableHouseStore) {
       useHouseStore.getState().migrateLegacyData();
     }
   }, [user, flags.enableHouseDesigner, flags.enableHouseStore]);
 
-  if (!ready) return null;
+  if (!ready) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: '#dbeafe', background: '#0b1022' }}>
+        <div style={{ fontSize: 14, opacity: 0.9 }}>Checking your session...</div>
+      </div>
+    );
+  }
   if (!user) return <AuthScreen />;
 
   return <AppShell />;

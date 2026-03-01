@@ -1,10 +1,12 @@
 const mysql = require("mysql2/promise");
 
+const isDocker = String(process.env.RUNNING_IN_DOCKER || "").toLowerCase() === "true";
+
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || "localhost",
-  port: process.env.DB_PORT || 3306,
-  user: process.env.DB_USER || "root",
-  password: process.env.DB_PASSWORD || "password",
+  host: process.env.DB_HOST || (isDocker ? "mysql" : "127.0.0.1"),
+  port: Number(process.env.DB_PORT || (isDocker ? 3306 : 3307)),
+  user: process.env.DB_USER || "room_user",
+  password: process.env.DB_PASSWORD || "room_password",
   database: process.env.DB_NAME || "room_designer",
   timezone: 'Z',
   waitForConnections: true,

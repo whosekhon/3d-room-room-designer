@@ -40,7 +40,10 @@ function withSafeHouseDefaults(state) {
     elevationY: Number.isFinite(level.elevationY) ? level.elevationY : ((Number.isFinite(level.floor) ? level.floor : idx) * 2.8),
     stairs: Array.isArray(level.stairs) ? level.stairs : [],
     rooms: Array.isArray(level.rooms) && level.rooms.length > 0
-      ? level.rooms
+      ? level.rooms.map((room) => ({
+          ...room,
+          materials: room.materials || { floor: 'oak', wall: 'white' },
+        }))
       : [{
           id: `room_${idx + 1}`,
           name: `Room ${idx + 1}`,
@@ -52,6 +55,7 @@ function withSafeHouseDefaults(state) {
           color: '#e0e0e0',
           walls: ['interior', 'interior', 'interior', 'interior'],
           furniture: [],
+          materials: { floor: 'oak', wall: 'white' },
         }],
   }));
 
@@ -90,6 +94,7 @@ function mapLegacyRoomToHouseRoom(room, index) {
     walls: Array.isArray(room.walls) ? room.walls : ['interior', 'interior', 'interior', 'interior'],
     color: room.color || '#e0e0e0',
     furniture: Array.isArray(room.furniture) ? room.furniture : [],
+    materials: room.materials || { floor: 'oak', wall: 'white' },
   };
 }
 
@@ -278,6 +283,7 @@ export const useHouseStore = create((set, get) => ({
           walls: Array.isArray(roomData.walls) ? roomData.walls : ['interior', 'interior', 'interior', 'interior'],
           color: roomData.color || '#e0e0e0',
           furniture: Array.isArray(roomData.furniture) ? roomData.furniture : [],
+          materials: roomData.materials || { floor: 'oak', wall: 'white' },
         },
       ]));
       persistState(next);
@@ -354,6 +360,79 @@ export const useHouseStore = create((set, get) => ({
       persistState(next);
       return next;
     });
+  },
+
+  setRoomMaterials: (levelId, roomId, materials = {}) => {
+    if (!roomId || !materials || typeof materials !== 'object') return;
+    set((state) => {
+      const next = updateLevelRooms(state, levelId, (rooms) => (
+        rooms.map((room) => (
+          room.id !== roomId
+            ? room
+            : {
+                ...room,
+                materials: {
+                  ...(room.materials || { floor: 'oak', wall: 'white' }),
+                  ...materials,
+                },
+              }
+        ))
+      ));
+      persistState(next);
+      return next;
+    });
+  },
+
+  loadTemplateV2: (template) => {
+    if (!template?.data || !Array.isArray(template.data.levels) || template.data.levels.length === 0) return false;
+
+    set((state) => {
+      const levels = template.data.levels.map((level, idx) => ({
+        id: level.id || `floor_${idx}`,
+        name: level.name || (idx === 0 ? 'Ground Floor' : `Floor ${idx}`),
+        floor: Number.isFinite(level.floor) ? level.floor : idx,
+        elevationY: Number.isFinite(level.elevationY) ? level.elevationY : idx * 2.8,
+        height: Number.isFinite(level.height) ? level.height : 2.8,
+        color: level.color || '#ffffff',
+        stairs: Array.isArray(level.stairs) ? level.stairs : [],
+        rooms: (Array.isArray(level.rooms) ? level.rooms : []).map((room, rIdx) => ({
+          id: room.id || `room_${idx + 1}_${rIdx + 1}`,
+          name: room.name || `Room ${rIdx + 1}`,
+          x: Number(room.x || 0),
+          z: Number(room.z || 0),
+          position: { x: Number(room.x || 0), z: Number(room.z || 0) },
+          width: Math.max(1, Number(room.width || 5)),
+          depth: Math.max(1, Number(room.depth || room.length || 5)),
+          length: Math.max(1, Number(room.depth || room.length || 5)),
+          height: Math.max(2, Number(room.height || level.height || 2.8)),
+          rotation: Number(room.rotation || 0),
+          rotationY: Number(room.rotation || 0),
+          wallThickness: Number(room.wallThickness || 0.1),
+          walls: Array.isArray(room.walls) && room.walls.length === 4 ? room.walls : ['interior', 'interior', 'interior', 'interior'],
+          color: room.color || '#e0e0e0',
+          furniture: Array.isArray(room.furniture) ? room.furniture : [],
+          materials: room.materials || template.data.materials || { floor: 'oak', wall: 'white' },
+        })),
+      }));
+
+      const next = {
+        ...state,
+        id: template.id || state.id,
+        name: template.name || state.name,
+        version: '3.1',
+        levels,
+        activeLevelId: levels[0].id,
+        ui: {
+          ...(state.ui || {}),
+          showOtherLevels: false,
+          hideUpperLevels: false,
+        },
+        movingDraft: null,
+      };
+      persistState(next);
+      return next;
+    });
+    return true;
   },
 
   beginMoveRoom: (roomId) => {

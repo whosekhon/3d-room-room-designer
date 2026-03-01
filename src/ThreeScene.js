@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useThree, useFrame } from "@react-three/fiber";
 import {
   OrbitControls,
   TransformControls,
@@ -21,6 +21,12 @@ import { JellyPanel } from "./JellyPanel";
 import { updateFeatureFlag, useFeatureFlags } from "./featureFlags";
 import Plan2D from "./plan/Plan2D";
 import { useHouseStore } from "./store/HouseStore";
+import { logExperience } from "./ai/experienceLogger";
+import { qualityManager } from "./render/QualityManager";
+import { lightingRig } from "./render/LightingRig";
+import { materialLibrary } from "./render/MaterialLibrary";
+import { cameraTools } from "./render/CameraTools";
+import { wallCutaway } from "./render/WallCutaway";
 
 /* ---------------- Error Boundary ---------------- */
 const ErrorBoundary = ({ children }) => {
@@ -725,6 +731,7 @@ const wbTd = { fontSize: 13, padding: "12px 12px", borderBottom: "1px solid #F3F
 const FloorPlanFurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate, mode }) => {
   const transformRef = useRef();
   const meshRef = useRef();
+  const dragDraftRef = useRef(null);
 
   const { width: fWidth = 1, depth: fDepth = 1 } = item.dimensions || {};
 
@@ -788,8 +795,13 @@ const FloorPlanFurnitureItem = React.memo(({ item, isSelected, onSelect, onPosit
           mode={mode}
           onObjectChange={() => {
             if (meshRef.current) {
-              const newPos = [meshRef.current.position.x, 0.03, meshRef.current.position.z];
-              onPositionUpdate(item.id, newPos);
+              dragDraftRef.current = [meshRef.current.position.x, 0.03, meshRef.current.position.z];
+            }
+          }}
+          onDraggingChanged={(e) => {
+            if (!e.value && dragDraftRef.current) {
+              onPositionUpdate(item.id, dragDraftRef.current);
+              dragDraftRef.current = null;
             }
           }}
         />
@@ -899,6 +911,194 @@ const RoomMeasurements = React.memo(({ dimensions }) => {
   );
 });
 
+function VisualSystemBridge({ cameraRef, controlsRef, glRef, isTransformDraggingRef, qualityLevel, enableVisualUpgrade, onReadyChange, wallCacheKey, lightingPreset, lightingRigRef, onWallCacheCountChange }) {
+  const { camera, gl, scene } = useThree();
+  const didInitRef = useRef(false);
+
+  useEffect(() => {
+    cameraRef.current = camera;
+    glRef.current = gl;
+
+    if (!didInitRef.current) {
+      cameraTools.init({ cameraRef, controlsRef, glRef, isTransformDraggingRef });
+      wallCutaway.init(scene, camera);
+      wallCutaway.setFadeDistances(1.2, 2.0);
+      didInitRef.current = true;
+    }
+
+    if (enableVisualUpgrade && !lightingRigRef.current) {
+      lightingRigRef.current = lightingRig;
+      lightingRigRef.current.init(scene, { enableShadows: qualityLevel !== 'low', shadowMapSize: qualityManager.shadowMapSize });
+    }
+
+    if (onReadyChange) {
+      onReadyChange({ cameraReady: !!cameraRef.current, controlsReady: !!controlsRef.current });
+    }
+  }, [camera, gl, scene, cameraRef, controlsRef, glRef, isTransformDraggingRef, onReadyChange, enableVisualUpgrade, qualityLevel, lightingRigRef]);
+
+  useEffect(() => {
+    if (!enableVisualUpgrade) {
+      wallCutaway.disable();
+      return;
+    }
+    const rig = lightingRigRef.current;
+    if (!rig) return;
+    rig.setPreset(lightingPreset);
+  }, [enableVisualUpgrade, lightingPreset, lightingRigRef]);
+
+  useEffect(() => {
+    wallCutaway.refreshWallCache();
+    if (onWallCacheCountChange) onWallCacheCountChange(wallCutaway.getCachedWallCount());
+  }, [wallCacheKey, scene, onWallCacheCountChange]);
+
+  useEffect(() => {
+    const config = qualityManager.setQualityLevel(qualityLevel);
+    const dprMap = { low: 1, medium: 1.25, high: 1.75, ultra: 2 };
+    const dpr = dprMap[qualityLevel] || 1;
+    const shadowsEnabled = enableVisualUpgrade && qualityLevel !== 'low';
+
+    gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, dpr));
+    gl.shadowMap.enabled = shadowsEnabled;
+    gl.localClippingEnabled = true;
+
+    if (config?.shadowMapSize) {
+      // shadow map sizes are consumed by light props in ThreeScene; keep manager in sync here
+    }
+  }, [gl, qualityLevel, enableVisualUpgrade]);
+
+  useFrame(() => {
+    wallCutaway.updateFadeFromCamera(camera);
+  });
+
+  return null;
+}
+
+function HouseWalkthroughController({
+  active,
+  speed = 2.2,
+  rooms = [],
+  controlsRef,
+  onExit,
+}) {
+  const { camera, gl } = useThree();
+  const keysRef = useRef({});
+  const yawRef = useRef(0);
+  const pitchRef = useRef(0);
+  const eyeHeightRef = useRef(1.62);
+
+  const roomAabbs = useMemo(() => rooms.map((room) => ({
+    minX: Number(room.x || 0) - Number(room.width || 4) / 2 + 0.05,
+    maxX: Number(room.x || 0) + Number(room.width || 4) / 2 - 0.05,
+    minZ: Number(room.z || 0) - Number(room.depth || 4) / 2 + 0.05,
+    maxZ: Number(room.z || 0) + Number(room.depth || 4) / 2 - 0.05,
+    floorY: Number(room.__elevationY || 0),
+    ceilY: Number(room.__elevationY || 0) + Number(room.__height || 2.8),
+  })), [rooms]);
+
+  const insideHouse = useCallback((x, z, y) => roomAabbs.some((aabb) => (
+    x >= aabb.minX && x <= aabb.maxX
+    && z >= aabb.minZ && z <= aabb.maxZ
+    && y >= aabb.floorY + 0.2 && y <= aabb.ceilY - 0.1
+  )), [roomAabbs]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+
+    eyeHeightRef.current = Math.max(1.45, camera.position.y);
+    const dom = gl.domElement;
+    const controls = controlsRef?.current || null;
+    const lock = () => {
+      if (document.pointerLockElement !== dom) {
+        dom.requestPointerLock?.();
+      }
+    };
+    lock();
+
+    if (controls) controls.enabled = false;
+
+    yawRef.current = Math.atan2(camera.getWorldDirection(new THREE.Vector3()).x, camera.getWorldDirection(new THREE.Vector3()).z);
+    pitchRef.current = 0;
+
+    const onMouseMove = (e) => {
+      if (document.pointerLockElement !== dom) return;
+      yawRef.current -= e.movementX * 0.0022;
+      pitchRef.current -= e.movementY * 0.0016;
+      pitchRef.current = THREE.MathUtils.clamp(pitchRef.current, -1.25, 1.25);
+    };
+    const onKeyDown = (e) => {
+      keysRef.current[e.code] = true;
+      if (e.code === 'Escape') onExit?.();
+    };
+    const onKeyUp = (e) => { keysRef.current[e.code] = false; };
+    const onPointerChange = () => {
+      if (document.pointerLockElement !== dom) onExit?.();
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    document.addEventListener('pointerlockchange', onPointerChange);
+
+    return () => {
+      keysRef.current = {};
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      document.removeEventListener('pointerlockchange', onPointerChange);
+      if (controls) controls.enabled = true;
+      if (document.pointerLockElement === dom) {
+        document.exitPointerLock?.();
+      }
+    };
+  }, [active, camera, gl, onExit, controlsRef]);
+
+  useFrame((_, delta) => {
+    if (!active) return;
+
+    const sprint = keysRef.current.ShiftLeft || keysRef.current.ShiftRight;
+    const baseSpeed = (sprint ? speed * 1.8 : speed) * Math.min(0.05, delta);
+
+    let forward = 0;
+    let strafe = 0;
+    if (keysRef.current.KeyW) forward += 1;
+    if (keysRef.current.KeyS) forward -= 1;
+    if (keysRef.current.KeyA) strafe -= 1;
+    if (keysRef.current.KeyD) strafe += 1;
+
+    const yaw = yawRef.current;
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+
+    const vx = (forward * sin + strafe * cos) * baseSpeed;
+    const vz = (forward * cos - strafe * sin) * baseSpeed;
+
+    const y = eyeHeightRef.current;
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+
+    const nx = cx + vx;
+    const nz = cz + vz;
+
+    if (insideHouse(nx, nz, y)) {
+      camera.position.set(nx, y, nz);
+    } else if (insideHouse(nx, cz, y)) {
+      camera.position.set(nx, y, cz);
+    } else if (insideHouse(cx, nz, y)) {
+      camera.position.set(cx, y, nz);
+    }
+
+    const dir = new THREE.Vector3(
+      Math.sin(yawRef.current) * Math.cos(pitchRef.current),
+      Math.sin(pitchRef.current),
+      Math.cos(yawRef.current) * Math.cos(pitchRef.current),
+    ).normalize();
+    const lookAt = new THREE.Vector3().copy(camera.position).add(dir);
+    camera.lookAt(lookAt);
+  });
+
+  return null;
+}
+
 function RoomSetup({ onRoomCreated }) {
   const [dimensions, setDimensions] = useState({ width: 10, height: 5, depth: 10 });
 
@@ -975,32 +1175,30 @@ function RoomSetup({ onRoomCreated }) {
   );
 }
 
-const Room = React.memo(({ dimensions }) => {
+const Room = React.memo(({ dimensions, materials }) => {
   const { width, height, depth } = dimensions;
+  const floorPreset = materialLibrary.getFloorPreset(materials?.floor || 'oak');
+  const wallPreset = materialLibrary.getWallPresetV2(materials?.wall || 'white');
 
-  // Materials (Tuned for "Reference Image" Realism)
-  // Floor: High Gloss Marble/Tile (Reflection is key)
-  const matFloor = new THREE.MeshPhysicalMaterial({
-    color: '#e0e0e0',
-    roughness: 0.05,
-    metalness: 0.1,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05
-  });
+  const matFloor = useMemo(() => new THREE.MeshPhysicalMaterial({
+    color: floorPreset.color,
+    roughness: floorPreset.roughness,
+    metalness: floorPreset.metalness,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.2,
+  }), [floorPreset.color, floorPreset.roughness, floorPreset.metalness]);
 
-  // Wall: Clean Matte Plaster (White/Light Grey)
-  const matWall = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    roughness: 0.9,
-    metalness: 0.0
-  });
+  const matWall = useMemo(() => new THREE.MeshStandardMaterial({
+    color: wallPreset.color,
+    roughness: wallPreset.roughness,
+    metalness: wallPreset.metalness,
+  }), [wallPreset.color, wallPreset.roughness, wallPreset.metalness]);
 
-  // Trim: Slightly satin
-  const matTrim = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
+  const matTrim = useMemo(() => new THREE.MeshStandardMaterial({
+    color: wallPreset.color,
     roughness: 0.4,
-    metalness: 0.1
-  });
+    metalness: 0.1,
+  }), [wallPreset.color]);
 
   return (
     <group>
@@ -1050,19 +1248,19 @@ const Room = React.memo(({ dimensions }) => {
 
       {/* Walls */}
       {/* Back Wall */}
-      <mesh position={[0, height / 2, -depth / 2]} receiveShadow>
+      <mesh position={[0, height / 2, -depth / 2]} receiveShadow userData={{ type: 'wall' }}>
         <boxGeometry args={[width, height, 0.02]} />
         <primitive object={matWall} />
       </mesh>
 
       {/* Left Wall */}
-      <mesh position={[-width / 2, height / 2, 0]} receiveShadow>
+      <mesh position={[-width / 2, height / 2, 0]} receiveShadow userData={{ type: 'wall' }}>
         <boxGeometry args={[0.02, height, depth]} />
         <primitive object={matWall} />
       </mesh>
 
       {/* Right Wall */}
-      <mesh position={[width / 2, height / 2, 0]} receiveShadow>
+      <mesh position={[width / 2, height / 2, 0]} receiveShadow userData={{ type: 'wall' }}>
         <boxGeometry args={[0.02, height, depth]} />
         <primitive object={matWall} />
       </mesh>
@@ -1091,9 +1289,10 @@ const GhostRoomOutline = React.memo(({ room }) => {
   );
 });
 
-const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate, mode, onFocus, controlsRef }) => {
+const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate, mode, onFocus, controlsRef, setTransformDragging }) => {
   const transformRef = useRef();
   const meshRef = useRef();
+  const dragDraftRef = useRef(null);
 
   const getComponent = useCallback(() => {
     switch (item.type) {
@@ -1154,8 +1353,7 @@ const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate
           mode={mode}
           onObjectChange={() => {
             if (meshRef.current) {
-              const newPosition = [meshRef.current.position.x, meshRef.current.position.y, meshRef.current.position.z];
-              onPositionUpdate(item.id, newPosition);
+              dragDraftRef.current = [meshRef.current.position.x, meshRef.current.position.y, meshRef.current.position.z];
             }
           }}
           onDraggingChanged={(e) => {
@@ -1163,6 +1361,11 @@ const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate
             if (controlsRef && controlsRef.current) {
               controlsRef.current.enabled = !e.value;
             }
+            if (!e.value && dragDraftRef.current) {
+              onPositionUpdate(item.id, dragDraftRef.current);
+              dragDraftRef.current = null;
+            }
+            if (setTransformDragging) setTransformDragging(!!e.value);
           }}
         />
       )}
@@ -1186,6 +1389,8 @@ const FurnitureItem = React.memo(({ item, isSelected, onSelect, onPositionUpdate
 export default function ThreeScene() {
   const flags = useFeatureFlags();
   const isHouseDesigner = flags.enableHouseDesigner === true;
+  const isHouseProActive = isHouseDesigner && flags.enableHousePro;
+  const visualUpgradeEnabled = isHouseProActive ? true : flags.enableVisualUpgrade;
 
   const [roomDimensions, setRoomDimensions] = useState(null);
   const [furniture, setFurniture] = useState([]);
@@ -1198,7 +1403,23 @@ export default function ThreeScene() {
   const { logout } = useAuth();
 
   // Camera Controls
-  const controlsRef = useRef();
+  const controlsRef = useRef(null);
+  const cameraRef = useRef(null);
+  const glRef = useRef(null);
+  const isTransformDraggingRef = useRef(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [controlsReady, setControlsReady] = useState(false);
+  const [qualityLevel, setQualityLevel] = useState(qualityManager.qualityLevel || 'medium');
+  const [lightingPreset, setLightingPreset] = useState('reset');
+  const [walkthroughActive, setWalkthroughActive] = useState(false);
+  const [walkthroughSpeed, setWalkthroughSpeed] = useState(2.2);
+  const [autoCutawayEnabled, setAutoCutawayEnabled] = useState(true);
+  const lightingRigRef = useRef(null);
+  const [wallsCached, setWallsCached] = useState(0);
+  const dprDebug = useMemo(() => {
+    const map = { low: 1, medium: 1.25, high: 1.75, ultra: 2 };
+    return map[qualityLevel] || 1;
+  }, [qualityLevel]);
 
   const handleFocus = useCallback((targetPos) => {
     if (controlsRef.current) {
@@ -1208,6 +1429,48 @@ export default function ThreeScene() {
     }
   }, []);
 
+  useEffect(() => {
+    qualityManager.load();
+    setQualityLevel(qualityManager.qualityLevel || 'medium');
+  }, []);
+
+  const showToast = useCallback((message) => {
+    setError(message);
+    setTimeout(() => setError(null), 1800);
+  }, []);
+
+  const ensureVisualActionReady = useCallback(() => {
+    if (!visualUpgradeEnabled) return false;
+    const ready = !!cameraRef.current && !!controlsRef.current;
+    if (!ready) showToast('3D not ready yet');
+    return ready;
+  }, [visualUpgradeEnabled, showToast]);
+
+  const handleQualityChange = useCallback((lvl) => {
+    if (!visualUpgradeEnabled) return;
+    setQualityLevel(lvl);
+    const config = qualityManager.setQualityLevel(lvl);
+    const shadows = lvl !== 'low';
+    const postfx = config.postProcessing;
+    const dprMap = { low: 1, medium: 1.25, high: 1.75, ultra: 2 };
+    console.log(`[VisualQuality] preset=${lvl} dpr=${dprMap[lvl] || 1} shadows=${shadows} postfx=${postfx} shadowMapSize=${config.shadowMapSize}`);
+  }, [visualUpgradeEnabled]);
+
+  const handleSnapView = useCallback((viewKey) => {
+    if (!ensureVisualActionReady()) return;
+    cameraTools.snapToView(viewKey);
+  }, [ensureVisualActionReady]);
+
+  const handleCutawayToggle = useCallback(() => {
+    if (!ensureVisualActionReady()) return;
+    wallCutaway.toggle();
+  }, [ensureVisualActionReady]);
+
+  const handleCutawayAxis = useCallback((axis) => {
+    if (!ensureVisualActionReady()) return;
+    wallCutaway.enable(axis, 0);
+  }, [ensureVisualActionReady]);
+
   // Wardrobe builder
   const [showWardrobeBuilder, setShowWardrobeBuilder] = useState(false);
 
@@ -1215,6 +1478,7 @@ export default function ThreeScene() {
   const [showFurniturePanel, setShowFurniturePanel] = useState(true);
   const [showHouseDebug, setShowHouseDebug] = useState(false);
   const [showHouseBuilder, setShowHouseBuilder] = useState(true);
+  const [showHomeProTools, setShowHomeProTools] = useState(true);
   const [selectedHouseRoomId, setSelectedHouseRoomId] = useState(null);
   const [houseSnapshot, setHouseSnapshot] = useState(() => (isHouseDesigner ? useHouseStore.getState() : null));
 
@@ -1235,9 +1499,23 @@ export default function ThreeScene() {
     return () => unsub();
   }, [isHouseDesigner]);
 
+  useEffect(() => {
+    if (!isHouseProActive || !flags.enableWalkthrough || designMode !== '3d') {
+      setWalkthroughActive(false);
+    }
+  }, [isHouseProActive, flags.enableWalkthrough, designMode]);
+
+  useEffect(() => {
+    if (!isHouseProActive || !flags.enableSmartWalls || !autoCutawayEnabled || designMode !== '3d') {
+      wallCutaway.disable();
+      return;
+    }
+    wallCutaway.enable('x', 0);
+  }, [isHouseProActive, flags.enableSmartWalls, autoCutawayEnabled, designMode]);
+
   const houseLevels = useMemo(() => (houseSnapshot?.levels || []), [houseSnapshot]);
   const activeLevelId = houseSnapshot?.activeLevelId;
-  const houseUI = houseSnapshot?.ui || { showOtherLevels: false, hideUpperLevels: false };
+  const houseUI = houseSnapshot?.ui || { showOtherLevels: false, hideUpperLevels: false, floorVisibility: {} };
   const activeLevel = houseLevels.find((l) => l.id === activeLevelId) || houseLevels[0] || null;
   const activeRooms = useMemo(() => (activeLevel?.rooms || []), [activeLevel]);
   const activeHouseRoom = activeRooms.find((r) => r.id === selectedHouseRoomId) || activeRooms[0] || null;
@@ -1255,8 +1533,10 @@ export default function ThreeScene() {
   const activeLevelIndex = houseLevels.findIndex((l) => l.id === activeLevelId);
   const renderedHouseRooms = useMemo(() => {
     if (!isHouseDesigner) return [];
+    const visMap = houseUI.floorVisibility || {};
     return houseLevels.flatMap((level, idx) => {
       const isActive = level.id === activeLevelId;
+      if (visMap[level.id] === false) return [];
       if (houseUI.hideUpperLevels && activeLevelIndex >= 0 && idx > activeLevelIndex) return [];
       if (!isActive && !houseUI.showOtherLevels) return [];
       return (level.rooms || []).map((room) => ({
@@ -1267,7 +1547,7 @@ export default function ThreeScene() {
         __height: Number(room.height || level.height || 2.5),
       }));
     });
-  }, [isHouseDesigner, houseLevels, activeLevelId, houseUI.hideUpperLevels, houseUI.showOtherLevels, activeLevelIndex]);
+  }, [isHouseDesigner, houseLevels, activeLevelId, houseUI.hideUpperLevels, houseUI.showOtherLevels, houseUI.floorVisibility, activeLevelIndex]);
 
   useEffect(() => {
     if (!isHouseDesigner) return;
@@ -1290,6 +1570,36 @@ export default function ThreeScene() {
     }
     controlsRef.current.update();
   }, [isHouseDesigner, activeLevelId, renderedHouseRooms]);
+
+  const fitToHouse = useCallback(() => {
+    if (!controlsRef.current || renderedHouseRooms.length === 0) return;
+    const xs = renderedHouseRooms.map((r) => Number(r.x || 0));
+    const zs = renderedHouseRooms.map((r) => Number(r.z || 0));
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minZ = Math.min(...zs);
+    const maxZ = Math.max(...zs);
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    const span = Math.max(8, maxX - minX, maxZ - minZ);
+    controlsRef.current.target.set(cx, 0.9, cz);
+    if (controlsRef.current.object) {
+      controlsRef.current.object.position.set(cx + span, span * 0.9, cz + span);
+    }
+    controlsRef.current.update();
+  }, [renderedHouseRooms]);
+
+  const focusHouseRoom = useCallback((room) => {
+    if (!room || !controlsRef.current) return;
+    const cx = Number(room.x || 0);
+    const cz = Number(room.z || 0);
+    const span = Math.max(4, Number(room.width || 4), Number(room.depth || 4));
+    controlsRef.current.target.set(cx, Number(room.__elevationY || 0) + 0.9, cz);
+    if (controlsRef.current.object) {
+      controlsRef.current.object.position.set(cx + span * 1.1, Number(room.__elevationY || 0) + span * 0.7, cz + span * 1.1);
+    }
+    controlsRef.current.update();
+  }, []);
 
   // ✅ NEW (requested): format dims for right panel list
   const formatDims = useCallback((item) => {
@@ -1432,10 +1742,14 @@ export default function ThreeScene() {
       }
 
       const newItem = { id: Date.now(), type, position: pos, dimensions: dims };
-      setFurniture((prev) => [...prev, newItem]);
+      setFurniture((prev) => {
+        const next = [...prev, newItem];
+        logExperience(effectiveRoomDimensions, next, `Added ${type} manually`);
+        return next;
+      });
       setSelectedItem(newItem.id);
     },
-    [designMode, getDefaultDimensions, isPositionValid]
+    [designMode, getDefaultDimensions, isPositionValid, effectiveRoomDimensions]
   );
 
   const updateFurniturePosition = useCallback(
@@ -1444,9 +1758,15 @@ export default function ThreeScene() {
       if (!item) return;
       if (!isPositionValid(newPosition, item.dimensions, id)) return;
 
-      setFurniture((prev) => prev.map((it) => (it.id === id ? { ...it, position: newPosition } : it)));
+      setFurniture((prev) => {
+        const next = prev.map((it) => (it.id === id ? { ...it, position: newPosition } : it));
+        // We log updates too, but maybe debounced or only on drag end? 
+        // For now, simple log is fine as experienceLogger should handle it.
+        logExperience(effectiveRoomDimensions, next, `Moved ${item.type}`);
+        return next;
+      });
     },
-    [furniture, isPositionValid]
+    [furniture, isPositionValid, effectiveRoomDimensions]
   );
 
   const exportDesign = useCallback(() => {
@@ -1763,6 +2083,147 @@ export default function ThreeScene() {
             </div>
           )}
 
+          {isHouseProActive && (
+            <div style={{ marginBottom: 24 }}>
+              <button
+                style={{
+                  ...BUTTON_STYLES.secondary,
+                  width: '100%',
+                  marginBottom: 10,
+                  justifyContent: 'space-between',
+                  display: 'flex',
+                  background: 'rgba(59,130,246,0.2)',
+                  border: '1px solid rgba(59,130,246,0.6)',
+                }}
+                onClick={() => setShowHomeProTools((v) => !v)}
+              >
+                <span>🏡 Home Pro Tools</span>
+                <span>{showHomeProTools ? '▾' : '▸'}</span>
+              </button>
+
+              {showHomeProTools && (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.6 }}>Camera</div>
+                  <button style={{ ...BUTTON_STYLES.secondary }} onClick={fitToHouse}>Fit to House</button>
+                  {flags.enableWalkthrough && (
+                    <>
+                      <button
+                        style={{ ...BUTTON_STYLES.secondary, background: walkthroughActive ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.08)' }}
+                        onClick={() => setWalkthroughActive((v) => !v)}
+                        disabled={designMode !== '3d'}
+                      >
+                        {walkthroughActive ? 'Exit Walkthrough' : 'Enter Walkthrough'}
+                      </button>
+                      <label style={{ fontSize: 12, display: 'grid', gap: 4 }}>
+                        Walk Speed: {walkthroughSpeed.toFixed(1)}
+                        <input type="range" min="1" max="4" step="0.2" value={walkthroughSpeed} onChange={(e) => setWalkthroughSpeed(Number(e.target.value))} />
+                      </label>
+                    </>
+                  )}
+
+                  <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.6, marginTop: 6 }}>Floors</div>
+                  {houseLevels.map((level) => (
+                    <label key={`vis_${level.id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={houseUI.floorVisibility?.[level.id] !== false}
+                        onChange={(e) => useHouseStore.getState().setHouseUI({
+                          floorVisibility: {
+                            ...(houseUI.floorVisibility || {}),
+                            [level.id]: e.target.checked,
+                          },
+                        })}
+                      />
+                      {level.name}
+                    </label>
+                  ))}
+
+                  {flags.enableMaterialPresetsV2 && activeHouseRoom && (
+                    <>
+                      <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.6, marginTop: 6 }}>Materials</div>
+                      <select
+                        value={activeHouseRoom.materials?.floor || 'oak'}
+                        onChange={(e) => useHouseStore.getState().setRoomMaterials(activeLevelId, activeHouseRoom.id, { floor: e.target.value })}
+                        style={{ padding: 8, borderRadius: 8, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: 'white' }}
+                      >
+                        {materialLibrary.listFloorPresetsV2().map((name) => (
+                          <option key={name} value={name} style={{ color: '#111' }}>Floor: {name}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={activeHouseRoom.materials?.wall || 'white'}
+                        onChange={(e) => useHouseStore.getState().setRoomMaterials(activeLevelId, activeHouseRoom.id, { wall: e.target.value })}
+                        style={{ padding: 8, borderRadius: 8, border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: 'white' }}
+                      >
+                        {materialLibrary.listWallPresetsV2().map((name) => (
+                          <option key={name} value={name} style={{ color: '#111' }}>Wall: {name}</option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+
+                  {flags.enableSmartWalls && (
+                    <>
+                      <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.6, marginTop: 6 }}>Smart Walls</div>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                        <input type="checkbox" checked={autoCutawayEnabled} onChange={(e) => setAutoCutawayEnabled(e.target.checked)} />
+                        Auto-hide near camera
+                      </label>
+                    </>
+                  )}
+
+                  {flags.enableMaterialPresetsV2 && (
+                    <>
+                      <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.6, marginTop: 6 }}>Lighting Presets</div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {['indoor', 'studio', 'natural'].map((name) => (
+                          <button
+                            key={name}
+                            onClick={() => setLightingPreset(name)}
+                            style={{
+                              flex: 1,
+                              padding: '6px',
+                              fontSize: '0.65rem',
+                              background: lightingPreset === name ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                              border: '1px solid rgba(255,255,255,0.2)',
+                              borderRadius: 4,
+                              color: '#fff',
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            {name}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', opacity: 0.6, marginTop: 6 }}>Quality</div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {['low', 'medium', 'high'].map((lvl) => (
+                          <button
+                            key={lvl}
+                            onClick={() => handleQualityChange(lvl)}
+                            style={{
+                              flex: 1,
+                              padding: '6px 4px',
+                              fontSize: '0.65rem',
+                              background: qualityLevel === lvl ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                              border: '1px solid rgba(255,255,255,0.2)',
+                              borderRadius: 4,
+                              color: '#fff',
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            {lvl}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <div style={{ display: "flex", background: "rgba(0,0,0,0.2)", borderRadius: THEME.radius.md, padding: 4, marginBottom: 24 }}>
             <button
               onClick={() => setDesignMode("floorplan")}
@@ -1838,7 +2299,220 @@ export default function ThreeScene() {
 
 
           <div style={{ marginBottom: 24 }}>
-            <h3 style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, marginBottom: 12 }}>Furniture</h3>
+            <h3 style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, marginBottom: 12 }}>Visual</h3>
+
+            <button
+              onClick={() => {
+                updateFeatureFlag('enableVisualUpgrade', !flags.enableVisualUpgrade);
+              }}
+              style={{
+                ...BUTTON_STYLES.secondary,
+                width: '100%',
+                marginBottom: 10,
+                background: flags.enableVisualUpgrade ? 'rgba(16,185,129,0.25)' : 'rgba(255,255,255,0.08)',
+                border: flags.enableVisualUpgrade ? '1px solid rgba(16,185,129,0.6)' : '1px solid rgba(255,255,255,0.2)',
+              }}
+            >
+              {flags.enableVisualUpgrade ? '✅ Visual Upgrades: ON' : '⬜ Visual Upgrades (Beta): OFF'}
+            </button>
+
+            {/* Quality Settings */}
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              <div style={{ fontSize: '0.7rem', opacity: 0.7, marginBottom: 4 }}>Rendering Quality</div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {['low', 'medium', 'high', 'ultra'].map((lvl) => (
+                  <button
+                    key={lvl}
+                    onClick={() => handleQualityChange(lvl)}
+                    style={{
+                      flex: 1,
+                      padding: '6px 4px',
+                      fontSize: '0.65rem',
+                      background: qualityLevel === lvl ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      borderRadius: 4,
+                      color: qualityLevel === lvl ? '#fff' : 'white',
+                      fontWeight: qualityLevel === lvl ? 700 : 500,
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Lighting Presets */}
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              <div style={{ fontSize: '0.7rem', opacity: 0.7, marginBottom: 4 }}>Lighting Presets</div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                <button
+                  onClick={() => setLightingPreset('indoor')}
+                  style={{
+                    flex: 1,
+                    padding: '6px',
+                    fontSize: '0.65rem',
+                    background: lightingPreset === 'indoor' ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    borderRadius: 4,
+                    color: lightingPreset === 'indoor' ? '#fff' : 'white',
+                  }}
+                >
+                  🏠 Indoor
+                </button>
+                <button
+                  onClick={() => setLightingPreset('studio')}
+                  style={{
+                    flex: 1,
+                    padding: '6px',
+                    fontSize: '0.65rem',
+                    background: lightingPreset === 'studio' ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    borderRadius: 4,
+                    color: lightingPreset === 'studio' ? '#fff' : 'white',
+                  }}
+                >
+                  🎥 Studio
+                </button>
+                <button
+                  onClick={() => setLightingPreset('natural')}
+                  style={{
+                    flex: 1,
+                    padding: '6px',
+                    fontSize: '0.65rem',
+                    background: lightingPreset === 'natural' ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    borderRadius: 4,
+                    color: lightingPreset === 'natural' ? '#fff' : 'white',
+                  }}
+                >
+                  ☀️ Natural
+                </button>
+                <button
+                  onClick={() => setLightingPreset('reset')}
+                  style={{
+                    flex: 1,
+                    padding: '6px',
+                    fontSize: '0.65rem',
+                    background: lightingPreset === 'reset' ? THEME.colors.primary : 'rgba(255,255,255,0.1)',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    borderRadius: 4,
+                    color: lightingPreset === 'reset' ? '#fff' : 'white',
+                  }}
+                >
+                  🔄 Reset
+                </button>
+              </div>
+            </div>
+
+            {/* Camera Views */}
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              <div style={{ fontSize: '0.7rem', opacity: 0.7, marginBottom: 4 }}>Camera Views</div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {[
+                  { k: 'iso', l: 'Isometric' },
+                  { k: 'top', l: 'Top' },
+                  { k: 'front', l: 'Front' },
+                  { k: 'left', l: 'Left' },
+                  { k: 'right', l: 'Right' }
+                ].map((v) => (
+                  <button
+                    key={v.k}
+                    onClick={() => handleSnapView(v.k)}
+                    style={{
+                      flex: 1,
+                      padding: '6px',
+                      fontSize: '0.65rem',
+                      background: 'rgba(255,255,255,0.1)',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      borderRadius: 4,
+                      color: 'white',
+                    }}
+                  >
+                    {v.l}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Wall Cutaway */}
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              <div style={{ fontSize: '0.7rem', opacity: 0.7, marginBottom: 4 }}>Wall Cutaway</div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                <button
+                  onClick={handleCutawayToggle}
+                  style={{
+                    flex: 1,
+                    padding: '6px',
+                    fontSize: '0.65rem',
+                    background: wallCutaway.enabled ? 'rgba(255,69,58,0.4)' : 'rgba(255,255,255,0.1)',
+                    border: wallCutaway.enabled ? '1px solid rgba(255,69,58,0.8)' : '1px solid rgba(255,255,255,0.2)',
+                    borderRadius: 4,
+                    color: wallCutaway.enabled ? '#fff' : 'white',
+                    fontWeight: wallCutaway.enabled ? 700 : 500,
+                  }}
+                >
+                  {wallCutaway.enabled ? '✂️ Cutaway: ON' : '✂️ Cutaway: OFF'}
+                </button>
+                {wallCutaway.enabled && (
+                  <>
+                    <button
+                      onClick={() => handleCutawayAxis('x')}
+                      style={{
+                        flex: 1,
+                        padding: '6px',
+                        fontSize: '0.65rem',
+                        background: wallCutaway.cutDirection === 'x' ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.1)',
+                        border: '1px solid rgba(255,255,255,0.2)',
+                        borderRadius: 4,
+                        color: wallCutaway.cutDirection === 'x' ? '#fff' : 'white',
+                      }}
+                    >
+                      X-axis
+                    </button>
+                    <button
+                      onClick={() => handleCutawayAxis('y')}
+                      style={{
+                        flex: 1,
+                        padding: '6px',
+                        fontSize: '0.65rem',
+                        background: wallCutaway.cutDirection === 'y' ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.1)',
+                        border: '1px solid rgba(255,255,255,0.2)',
+                        borderRadius: 4,
+                        color: wallCutaway.cutDirection === 'y' ? '#fff' : 'white',
+                      }}
+                    >
+                      Y-axis
+                    </button>
+                    <button
+                      onClick={() => handleCutawayAxis('z')}
+                      style={{
+                        flex: 1,
+                        padding: '6px',
+                        fontSize: '0.65rem',
+                        background: wallCutaway.cutDirection === 'z' ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.1)',
+                        border: '1px solid rgba(255,255,255,0.2)',
+                        borderRadius: 4,
+                        color: wallCutaway.cutDirection === 'z' ? '#fff' : 'white',
+                      }}
+                    >
+                      Z-axis
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {visualUpgradeEnabled && (
+              <div style={{ marginTop: 8, fontSize: '0.68rem', opacity: 0.8 }}>
+                cameraReady: <b>{String(cameraReady)}</b> • controlsReady: <b>{String(controlsReady)}</b>
+                <div>
+                  Walls cached: <b>{wallsCached}</b> | Cutaway: <b>{wallCutaway.enabled ? 'ON' : 'OFF'}</b> | Preset: <b>{lightingPreset.charAt(0).toUpperCase() + lightingPreset.slice(1)}</b>
+                </div>
+              </div>
+            )}
+
+            <h3 style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "1px", opacity: 0.6, marginBottom: 12, marginTop: 16 }}>Furniture</h3>
 
             <button
               style={{
@@ -2084,12 +2758,30 @@ export default function ThreeScene() {
 
           <Canvas
             style={{ width: "100%", height: "100%", display: "block" }}
+            dpr={qualityLevel === 'low' ? 1 : qualityLevel === 'medium' ? [1, 1.25] : qualityLevel === 'high' ? [1, 1.75] : [1, 2]}
+            shadows={visualUpgradeEnabled && qualityLevel !== 'low'}
             camera={
               designMode === "floorplan"
                 ? { position: [0, 10, 0], fov: 60, rotation: [-Math.PI / 2, 0, 0] }
                 : { position: [effectiveRoomDimensions.width + 2, effectiveRoomDimensions.height + 2, effectiveRoomDimensions.depth + 2], fov: 60 }
             }
           >
+            <VisualSystemBridge
+              cameraRef={cameraRef}
+              controlsRef={controlsRef}
+              glRef={glRef}
+              isTransformDraggingRef={isTransformDraggingRef}
+              qualityLevel={qualityLevel}
+              enableVisualUpgrade={visualUpgradeEnabled}
+              lightingPreset={lightingPreset}
+              lightingRigRef={lightingRigRef}
+              onWallCacheCountChange={setWallsCached}
+              wallCacheKey={`${designMode}:${isHouseDesigner}:${renderedHouseRooms.length}:${effectiveRoomDimensions?.width || 0}:${effectiveRoomDimensions?.depth || 0}:${effectiveRoomDimensions?.height || 0}`}
+              onReadyChange={({ cameraReady: cReady, controlsReady: oReady }) => {
+                if (cameraReady !== cReady) setCameraReady(cReady);
+                if (controlsReady !== oReady) setControlsReady(oReady);
+              }}
+            />
             {designMode === "floorplan" && !isHouseDesigner ? (
               <>
                 <ambientLight intensity={1} />
@@ -2110,16 +2802,29 @@ export default function ThreeScene() {
               </>
             ) : (
               <>
-                <ambientLight intensity={0.9} />
-                <directionalLight position={[10, 10, 5]} intensity={1.5} castShadow />
-                <pointLight position={[-10, 10, -10]} intensity={0.8} />
+                <ambientLight intensity={visualUpgradeEnabled ? 0 : 0.9} />
+                <directionalLight
+                  position={[10, 10, 5]}
+                  intensity={visualUpgradeEnabled ? 0 : 1.5}
+                  castShadow={visualUpgradeEnabled && qualityLevel !== 'low'}
+                  shadow-mapSize-width={qualityManager.shadowMapSize}
+                  shadow-mapSize-height={qualityManager.shadowMapSize}
+                />
+                <pointLight position={[-10, 10, -10]} intensity={visualUpgradeEnabled ? 0 : 0.8} />
 
                 {isHouseDesigner ? (
                   renderedHouseRooms.map((room) => (
-                    <group key={`${room.__levelId}_${room.id}`} position={[Number(room.x || 0), room.__elevationY, Number(room.z || 0)]}>
+                    <group
+                      key={`${room.__levelId}_${room.id}`}
+                      position={[Number(room.x || 0), room.__elevationY, Number(room.z || 0)]}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        focusHouseRoom(room);
+                      }}
+                    >
                       {room.__ghost
                         ? <GhostRoomOutline room={room} />
-                        : <Room dimensions={{ width: room.width, depth: room.depth, height: room.__height }} />}
+                        : <Room dimensions={{ width: room.width, depth: room.depth, height: room.__height }} materials={room.materials} />}
                     </group>
                   ))
                 ) : (
@@ -2136,27 +2841,40 @@ export default function ThreeScene() {
                     mode={transformMode}
                     onFocus={handleFocus}
                     controlsRef={controlsRef}
+                    setTransformDragging={(v) => { isTransformDraggingRef.current = v; }}
                   />
                 ))}
 
-                <OrbitControls ref={controlsRef} makeDefault />
+                <OrbitControls ref={controlsRef} makeDefault enabled={!walkthroughActive} />
 
-                <EffectComposer disableNormalPass={false} multisampling={4}>
-                  <SSAO
-                    radius={0.07}
-                    intensity={25}
-                    luminanceInfluence={0.4}
-                    color="black"
+                {isHouseProActive && flags.enableWalkthrough && (
+                  <HouseWalkthroughController
+                    active={walkthroughActive && designMode === '3d'}
+                    speed={walkthroughSpeed}
+                    rooms={renderedHouseRooms.filter((r) => !r.__ghost)}
+                    controlsRef={controlsRef}
+                    onExit={() => setWalkthroughActive(false)}
                   />
-                  <Bloom
-                    luminanceThreshold={1.1}
-                    mipmapBlur
-                    intensity={1.2} // Boosted bloom for window/lamp glow
-                    radius={0.6}
-                  />
-                  <Vignette eskil={false} offset={0.1} darkness={0.4} />
-                  <ToneMapping adaptive={true} resolution={256} middleGrey={0.7} maxLuminance={16.0} averageLuminance={1.0} adaptationRate={1.0} />
-                </EffectComposer>
+                )}
+
+                {visualUpgradeEnabled && qualityManager.needsPostProcessing() && (
+                  <EffectComposer disableNormalPass={false} multisampling={Math.min(qualityManager.maxAntiAliasingSamples, 8)}>
+                    <SSAO
+                      radius={0.07}
+                      intensity={25}
+                      luminanceInfluence={0.4}
+                      color="black"
+                    />
+                    <Bloom
+                      luminanceThreshold={1.1}
+                      mipmapBlur
+                      intensity={1.2}
+                      radius={0.6}
+                    />
+                    <Vignette eskil={false} offset={0.1} darkness={0.4} />
+                    <ToneMapping adaptive={true} resolution={256} middleGrey={0.7} maxLuminance={16.0} averageLuminance={1.0} adaptationRate={1.0} />
+                  </EffectComposer>
+                )}
               </>
             )}
           </Canvas>

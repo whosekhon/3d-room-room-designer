@@ -1,538 +1,437 @@
-/**
- * Plan2D - 2D Plan View Component
- * 
- * Renders a 2D top-down view of rooms with:
- * - Grid background
- * - Room rectangles with labels
- * - Selection highlight
- * - Ghost preview (green = valid, red = overlap)
- * - Snap guides
- * - Pan and zoom
- * - Room dragging with snap
- * - Room rotation (key R)
- */
-
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { useHouseStore } from '../store/HouseStore';
-import { getFeatureFlags } from '../featureFlags';
-import {
-  getRoomAABB,
-  snapRoomToPosition,
-  rotateRoom,
-  getRoomCorners,
-} from './SnapEngine';
+import { useFeatureFlags } from '../featureFlags';
+import { getRoomAABB, snapRoomToPosition, doRoomsOverlap } from './SnapEngine';
 
-// Scale: pixels per meter
 const SCALE = 50;
+const HANDLE_SIZE = 8;
+const MIN_ROOM_SIZE = 1.6;
 
-/**
- * Convert world coordinates to screen coordinates
- */
-export function worldToScreen(x, z, { panX, panY, zoom }) {
+function worldToScreen(x, z, { panX, panY, zoom }) {
   return {
     x: x * SCALE * zoom + panX,
     y: z * SCALE * zoom + panY,
   };
 }
 
-/**
- * Convert screen coordinates to world coordinates
- */
-export function screenToWorld(screenX, screenY, { panX, panY, zoom }) {
+function screenToWorld(screenX, screenY, { panX, panY, zoom }) {
   return {
     x: (screenX - panX) / (SCALE * zoom),
     z: (screenY - panY) / (SCALE * zoom),
   };
 }
 
-/**
- * Draw a rounded rectangle
- */
-function drawRoom(ctx, room, options = {}) {
-  const { isSelected = false, isGhost = false, ghostStatus = 'valid' } = options;
-  
-  const corners = getRoomCorners(room);
-  
-  // Convert corners to screen coordinates
-  const screenCorners = corners.map(c => worldToScreen(c.x, c.z, options));
-  
-  // Draw room body
-  ctx.fillStyle = isGhost 
-    ? (ghostStatus === 'valid' ? 'rgba(0, 255, 0, 0.3)' : 'rgba(255, 0, 0, 0.3)')
-    : room.color || '#e0e0e0';
-  
-  if (screenCorners.length >= 3) {
-    ctx.beginPath();
-    ctx.moveTo(screenCorners[0].x, screenCorners[0].y);
-    for (let i = 1; i < screenCorners.length; i++) {
-      ctx.lineTo(screenCorners[i].x, screenCorners[i].y);
-    }
-    ctx.closePath();
-    ctx.fill();
-  }
-  
-  // Draw border
-  ctx.strokeStyle = isSelected ? '#007bff' : (isGhost ? 'rgba(0,0,0,0.5)' : '#666');
-  ctx.lineWidth = isSelected ? 3 : 2;
-  ctx.stroke();
-  
-  // Draw label
-  if (!isGhost) {
-    const labelPos = worldToScreen(room.x, room.z, options);
-    ctx.fillStyle = '#333';
-    ctx.font = '12px Arial';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    
-    // Draw a background for the label
-    const label = room.name || 'Room';
-    const textWidth = ctx.measureText(label).width;
-    const padding = 4;
-    
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-    ctx.fillRect(labelPos.x - textWidth / 2 - padding, labelPos.y - 10, textWidth + padding * 2, 20);
-    
-    ctx.fillStyle = '#333';
-    ctx.fillText(label, labelPos.x, labelPos.y);
-  }
-  
-  // Draw rotation handle if selected
-  if (isSelected && !isGhost) {
-    const rotationHandlePos = worldToScreen(room.x + 1, room.z, options);
-    ctx.fillStyle = '#ff0000';
-    ctx.beginPath();
-    ctx.arc(rotationHandlePos.x, rotationHandlePos.y, 5, 0, Math.PI * 2);
-    ctx.fill();
-  }
+function isPointInAABB(world, aabb) {
+  return world.x >= aabb.minX && world.x <= aabb.maxX && world.z >= aabb.minZ && world.z <= aabb.maxZ;
 }
 
-/**
- * Draw grid
- */
-function drawGrid(ctx, width, height, options) {
-  const zoom = options.zoom || 1;
-  const gridSize = 2; // 2 meters
-  const gridScreenSize = gridSize * SCALE * zoom;
-  
-  if (gridScreenSize < 10) return;
-  
-  ctx.strokeStyle = '#ddd';
-  ctx.lineWidth = 1;
-  
-  // Calculate offset to keep grid centered on pan
-  const origin = screenToWorld(0, 0, options);
-  
+function getResizeHandles(aabb) {
+  return [
+    { id: 'nw', x: aabb.minX, z: aabb.minZ },
+    { id: 'ne', x: aabb.maxX, z: aabb.minZ },
+    { id: 'se', x: aabb.maxX, z: aabb.maxZ },
+    { id: 'sw', x: aabb.minX, z: aabb.maxZ },
+  ];
+}
+
+function roomFromAABB(baseRoom, aabb) {
+  const width = Math.max(MIN_ROOM_SIZE, aabb.maxX - aabb.minX);
+  const depth = Math.max(MIN_ROOM_SIZE, aabb.maxZ - aabb.minZ);
+  return {
+    ...baseRoom,
+    x: aabb.minX + width / 2,
+    z: aabb.minZ + depth / 2,
+    width,
+    depth,
+    length: depth,
+  };
+}
+
+function getGhostStatus(room, others) {
+  const overlapping = others.some((r) => doRoomsOverlap(room, r));
+  return overlapping ? 'overlap' : 'valid';
+}
+
+function drawGrid(ctx, width, height, viewport) {
+  const gridSize = 1;
+  const gridScreen = gridSize * SCALE * viewport.zoom;
+  if (gridScreen < 12) return;
+
+  const origin = screenToWorld(0, 0, viewport);
   const startX = Math.floor(origin.x / gridSize) * gridSize;
-  const endX = startX + (width / (SCALE * zoom)) + gridSize * 2;
+  const endX = startX + (width / (SCALE * viewport.zoom)) + gridSize * 2;
   const startZ = Math.floor(origin.z / gridSize) * gridSize;
-  const endZ = startZ + (height / (SCALE * zoom)) + gridSize * 2;
-  
+  const endZ = startZ + (height / (SCALE * viewport.zoom)) + gridSize * 2;
+
+  ctx.strokeStyle = '#e6e8ee';
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  
-  // Vertical lines
+
   for (let x = startX; x < endX; x += gridSize) {
-    const screenX = worldToScreen(x, 0, options).x;
-    ctx.moveTo(screenX, 0);
-    ctx.lineTo(screenX, height);
+    const sx = worldToScreen(x, 0, viewport).x;
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, height);
   }
-  
-  // Horizontal lines
+
   for (let z = startZ; z < endZ; z += gridSize) {
-    const screenY = worldToScreen(0, z, options).y;
-    ctx.moveTo(0, screenY);
-    ctx.lineTo(width, screenY);
+    const sy = worldToScreen(0, z, viewport).y;
+    ctx.moveTo(0, sy);
+    ctx.lineTo(width, sy);
   }
-  
+
   ctx.stroke();
-  
-  // Draw axis markers
-  ctx.strokeStyle = '#666';
-  ctx.lineWidth = 2;
-  
-  // X axis
-  const xAxisScreen = worldToScreen(0, 0, options);
-  ctx.beginPath();
-  ctx.moveTo(0, xAxisScreen.y);
-  ctx.lineTo(width, xAxisScreen.y);
-  ctx.stroke();
-  
-  // Z axis
-  ctx.beginPath();
-  ctx.moveTo(xAxisScreen.x, 0);
-  ctx.lineTo(xAxisScreen.x, height);
-  ctx.stroke();
+}
+
+function drawRoom(ctx, room, viewport, options = {}) {
+  const aabb = getRoomAABB(room);
+  const topLeft = worldToScreen(aabb.minX, aabb.minZ, viewport);
+  const bottomRight = worldToScreen(aabb.maxX, aabb.maxZ, viewport);
+  const width = bottomRight.x - topLeft.x;
+  const height = bottomRight.y - topLeft.y;
+
+  const isGhost = !!options.isGhost;
+  const isSelected = !!options.isSelected;
+  const ghostStatus = options.ghostStatus || 'valid';
+
+  const fill = isGhost
+    ? (ghostStatus === 'valid' ? 'rgba(16,185,129,0.28)' : 'rgba(239,68,68,0.28)')
+    : (room.color || '#dbeafe');
+
+  ctx.fillStyle = fill;
+  ctx.fillRect(topLeft.x, topLeft.y, width, height);
+
+  ctx.strokeStyle = isSelected ? '#2563eb' : (isGhost ? '#334155' : '#64748b');
+  ctx.lineWidth = isSelected ? 2.5 : 1.5;
+  ctx.strokeRect(topLeft.x, topLeft.y, width, height);
+
+  const center = worldToScreen(room.x, room.z, viewport);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const label = room.name || 'Room';
+  ctx.font = '600 12px Arial';
+  const textW = ctx.measureText(label).width + 10;
+  ctx.fillStyle = 'rgba(255,255,255,0.86)';
+  ctx.fillRect(center.x - textW / 2, center.y - 22, textW, 18);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText(label, center.x, center.y - 13);
+
+  ctx.font = '11px Arial';
+  ctx.fillStyle = '#334155';
+  const dims = `${room.width.toFixed(1)}m × ${room.depth.toFixed(1)}m`;
+  ctx.fillText(dims, center.x, center.y + 8);
+
+  if (isSelected && !isGhost) {
+    const handles = getResizeHandles(aabb);
+    handles.forEach((h) => {
+      const p = worldToScreen(h.x, h.z, viewport);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#1d4ed8';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(p.x - HANDLE_SIZE / 2, p.y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+      ctx.strokeRect(p.x - HANDLE_SIZE / 2, p.y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+    });
+  }
 }
 
 export default function Plan2D({ style }) {
+  const flags = useFeatureFlags();
+
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
-  
+  const rafRef = useRef(null);
+
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 400, y: 300 });
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState(null);
+  const [pan, setPan] = useState({ x: 460, y: 320 });
+
   const [selectedRoomId, setSelectedRoomId] = useState(null);
-  const [ghostRoom, setGhostRoom] = useState(null);
-  const [snapPreview, setSnapPreview] = useState(null);
+  const [dragState, setDragState] = useState(null);
+  const [resizeState, setResizeState] = useState(null);
   const [isPanning, setIsPanning] = useState(false);
-  const [panStart, setPanStart] = useState(null);
-  
-  const flags = getFeatureFlags();
-  const {
-    levels,
-    activeLevelId,
-    addRoom,
-    updateRoom,
-  } = useHouseStore();
-  
-  const activeLevel = levels.find(l => l.id === activeLevelId) || levels[0];
-  const rooms = activeLevel?.rooms || [];
-  
-  // Get selected room
-  const selectedRoom = rooms.find(r => r.id === selectedRoomId);
-  
-  // Handle mouse down - start dragging room
-  const handleMouseDown = useCallback((e) => {
-    if (e.button !== 0) return; // Left click only
-    
+
+  const [ghostRoom, setGhostRoom] = useState(null);
+  const [ghostStatus, setGhostStatus] = useState('valid');
+
+  const { levels, activeLevelId, addRoom, updateRoom } = useHouseStore();
+  const activeLevel = useMemo(() => levels.find((l) => l.id === activeLevelId) || levels[0], [levels, activeLevelId]);
+  const rooms = useMemo(() => (activeLevel?.rooms || []), [activeLevel]);
+
+  const selectedRoom = useMemo(() => rooms.find((r) => r.id === selectedRoomId) || null, [rooms, selectedRoomId]);
+
+  const viewport = useMemo(() => ({ panX: pan.x, panY: pan.y, zoom }), [pan, zoom]);
+
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    
-    const rect = canvas.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    
-    // Convert to world coordinates
-    const worldPos = screenToWorld(mouseX, mouseY, { panX: pan.x, panY: pan.y, zoom });
-    
-    // Check if clicked on a room
-    let clickedRoom = null;
-    for (const room of rooms) {
-      const aabb = getRoomAABB(room);
-      if (worldPos.x >= aabb.minX && worldPos.x <= aabb.maxX &&
-          worldPos.z >= aabb.minZ && worldPos.z <= aabb.maxZ) {
-        clickedRoom = room;
-        break;
-      }
-    }
-    
-    if (clickedRoom) {
-      setIsDragging(true);
-      setDragStart({ mouseX, mouseY, room: clickedRoom });
-      setSelectedRoomId(clickedRoom.id);
-      setSnapPreview(null);
-    } else {
-      setIsPanning(true);
-      setPanStart({ mouseX, mouseY });
-      setSelectedRoomId(null);
-    }
-  }, [rooms, pan]);
-  
-  // Handle mouse move
-  const handleMouseMove = useCallback((e) => {
-    if (!canvasRef.current) return;
-    
-    const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    
-    if (isPanning) {
-      const dx = mouseX - panStart.mouseX;
-      const dy = mouseY - panStart.mouseY;
-      setPan({ x: pan.x + dx, y: pan.y + dy });
-      setPanStart({ mouseX, mouseY });
-      return;
-    }
-    
-    if (isDragging && dragStart) {
-      const worldPos = screenToWorld(mouseX, mouseY, { panX: pan.x, panY: pan.y, zoom });
-      
-      // Calculate movement delta
-      const prevWorldPos = screenToWorld(dragStart.mouseX, dragStart.mouseY, { panX: pan.x, panY: pan.y, zoom });
-      const delta = {
-        x: worldPos.x - prevWorldPos.x,
-        z: worldPos.z - prevWorldPos.z,
-      };
-      
-      // Create ghost room with new position
-      const ghost = {
-        ...dragStart.room,
-        x: dragStart.room.x + delta.x,
-        z: dragStart.room.z + delta.z,
-      };
-      
-      setGhostRoom(ghost);
-      
-      // Calculate snap
-      const snapResult = snapRoomToPosition(
-        ghost,
-        rooms.filter(r => r.id !== ghost.id),
-        { snapToEdges: flags.enableRoomSnap, snapToCorners: flags.enableRoomSnap }
-      );
-      
-      if (snapResult.snapped) {
-        setSnapPreview({
-          position: snapResult.position,
-          connection: snapResult.connectionCandidate,
-        });
-      } else {
-        setSnapPreview(null);
-      }
-    }
-  }, [isDragging, isPanning, dragStart, pan, zoom, rooms, flags.enableRoomSnap]);
-  
-  // Handle mouse up
-  const handleMouseUp = useCallback((e) => {
-    if (isDragging && dragStart && ghostRoom) {
-      // Commit the move
-      const snapResult = snapRoomToPosition(
-        ghostRoom,
-        rooms.filter(r => r.id !== ghostRoom.id),
-        { snapToEdges: flags.enableRoomSnap, snapToCorners: flags.enableRoomSnap }
-      );
-      
-      if (!snapResult.isOverlapping) {
-        const finalPos = snapResult.snapped ? snapResult.position : { x: ghostRoom.x, z: ghostRoom.z };
-        // Valid move - commit to store
-        updateRoom(activeLevel.id, {
-          id: ghostRoom.id,
-          x: finalPos.x,
-          z: finalPos.z,
-        });
-      }
-    }
-    
-    setIsDragging(false);
-    setIsPanning(false);
-    setDragStart(null);
-    setPanStart(null);
-    setGhostRoom(null);
-    setSnapPreview(null);
-  }, [isDragging, dragStart, ghostRoom, rooms, activeLevel, updateRoom, flags.enableRoomSnap]);
-  
-  // Handle wheel zoom
-  const handleWheel = useCallback((e) => {
-    if (!e.ctrlKey) return;
-    
-    e.preventDefault();
-    
-    const zoomSensitivity = 0.001;
-    const newZoom = Math.min(Math.max(zoom - e.deltaY * zoomSensitivity, 0.25), 4);
-    setZoom(newZoom);
-  }, [zoom]);
-  
-  // Handle keyboard shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'r' || e.key === 'R') {
-        if (selectedRoom) {
-          const rotated = rotateRoom(selectedRoom, Math.PI / 2);
-          updateRoom(activeLevel.id, {
-            id: selectedRoom.id,
-            rotation: rotated.rotation,
-          });
-        }
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedRoom, activeLevel, updateRoom]);
-  
-  // Render loop
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    
     const ctx = canvas.getContext('2d');
-    const { width, height } = canvas;
-    
-    // Clear canvas
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    
-    // Draw grid
-    drawGrid(ctx, width, height, { panX: pan.x, panY: pan.y, zoom });
-    
-    // Draw rooms
-    rooms.forEach(room => {
-      const isSelected = room.id === selectedRoomId;
-      
-      // Draw regular room
-      if (room.id !== ghostRoom?.id) {
-        drawRoom(ctx, room, {
-          isSelected,
-          panX: pan.x,
-          panY: pan.y,
-          zoom,
-        });
-      }
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    drawGrid(ctx, canvas.width, canvas.height, viewport);
+
+    rooms.forEach((room) => {
+      if (ghostRoom && ghostRoom.id === room.id) return;
+      drawRoom(ctx, room, viewport, { isSelected: room.id === selectedRoomId });
     });
-    
-    // Draw ghost room
+
     if (ghostRoom) {
-      const snapResult = snapRoomToPosition(
-        ghostRoom,
-        rooms.filter(r => r.id !== ghostRoom.id),
-        { snapToEdges: flags.enableRoomSnap, snapToCorners: flags.enableRoomSnap }
-      );
-      const ghostStatus = snapResult.isOverlapping ? 'overlap' : 'valid';
-      
-      drawRoom(ctx, ghostRoom, {
-        isGhost: true,
-        ghostStatus,
-        panX: pan.x,
-        panY: pan.y,
-        zoom,
-      });
-      
-      // Draw snap preview
-      if (snapPreview && snapPreview.position) {
-        ctx.strokeStyle = '#00ff00';
-        ctx.setLineDash([5, 5]);
-        ctx.lineWidth = 2;
-        
-        // Draw a small marker at the snapped position
-        const pos = worldToScreen(snapPreview.position.x, snapPreview.position.z, {
-          panX: pan.x,
-          panY: pan.y,
-          zoom,
-        });
-        
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, 5, 0, Math.PI * 2);
-        ctx.stroke();
-        
-        ctx.setLineDash([]);
-      }
+      drawRoom(ctx, ghostRoom, viewport, { isGhost: true, ghostStatus, isSelected: true });
     }
-    
-    // Draw selection highlight
-    if (selectedRoom && !ghostRoom) {
-      const corners = getRoomCorners(selectedRoom);
-      const screenCorners = corners.map(c => worldToScreen(c.x, c.z, { panX: pan.x, panY: pan.y, zoom }));
-      
-      ctx.strokeStyle = '#007bff';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(
-        Math.min(...screenCorners.map(c => c.x)),
-        Math.min(...screenCorners.map(c => c.y)),
-        Math.max(...screenCorners.map(c => c.x)) - Math.min(...screenCorners.map(c => c.x)),
-        Math.max(...screenCorners.map(c => c.y)) - Math.min(...screenCorners.map(c => c.y))
-      );
-    }
-  }, [rooms, selectedRoomId, ghostRoom, snapPreview, pan, zoom, flags.enableRoomSnap]);
-  
-  // Handle resize
+  }, [ghostRoom, ghostStatus, rooms, selectedRoomId, viewport]);
+
   useEffect(() => {
-    const handleResize = () => {
-      if (containerRef.current && canvasRef.current) {
-        canvasRef.current.width = containerRef.current.clientWidth;
-        canvasRef.current.height = containerRef.current.clientHeight;
-      }
+    const tick = () => {
+      draw();
+      rafRef.current = requestAnimationFrame(tick);
     };
-    
-    window.addEventListener('resize', handleResize);
-    handleResize();
-    
-    return () => window.removeEventListener('resize', handleResize);
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [draw]);
+
+  useEffect(() => {
+    const onResize = () => {
+      const canvas = canvasRef.current;
+      const container = containerRef.current;
+      if (!canvas || !container) return;
+      canvas.width = container.clientWidth;
+      canvas.height = container.clientHeight;
+    };
+
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  if (!flags.enable2DPlan) return null;
-  
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!selectedRoom) return;
+      if (e.key.toLowerCase() === 'r') {
+        updateRoom(activeLevel.id, {
+          id: selectedRoom.id,
+          rotation: Number(selectedRoom.rotation || 0) + Math.PI / 2,
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedRoom, activeLevel, updateRoom]);
+
+  const pickResizeHandle = useCallback((room, world) => {
+    const aabb = getRoomAABB(room);
+    const handles = getResizeHandles(aabb);
+    for (const handle of handles) {
+      const p = worldToScreen(handle.x, handle.z, viewport);
+      const pWorld = screenToWorld(p.x + HANDLE_SIZE / 2, p.y + HANDLE_SIZE / 2, viewport);
+      const dx = Math.abs(world.x - pWorld.x);
+      const dz = Math.abs(world.z - pWorld.z);
+      if (dx < 0.25 && dz < 0.25) return { handle, aabb };
+    }
+    return null;
+  }, [viewport]);
+
+  const onMouseDown = useCallback((e) => {
+    if (e.button !== 0) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const world = screenToWorld(mouse.x, mouse.y, viewport);
+
+    const hit = [...rooms].reverse().find((room) => isPointInAABB(world, getRoomAABB(room)));
+
+    if (hit) {
+      const resizePick = pickResizeHandle(hit, world);
+      setSelectedRoomId(hit.id);
+
+      if (resizePick) {
+        setResizeState({
+          roomId: hit.id,
+          handleId: resizePick.handle.id,
+          startAABB: resizePick.aabb,
+          startMouse: mouse,
+        });
+        return;
+      }
+
+      setDragState({
+        roomId: hit.id,
+        startMouse: mouse,
+        startRoom: { ...hit },
+      });
+      return;
+    }
+
+    setSelectedRoomId(null);
+    setIsPanning(true);
+    setDragState({ roomId: null, startMouse: mouse, panStart: { ...pan } });
+  }, [viewport, rooms, pickResizeHandle, pan]);
+
+  const onMouseMove = useCallback((e) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+
+    if (isPanning && dragState?.panStart) {
+      const dx = mouse.x - dragState.startMouse.x;
+      const dy = mouse.y - dragState.startMouse.y;
+      setPan({ x: dragState.panStart.x + dx, y: dragState.panStart.y + dy });
+      return;
+    }
+
+    if (dragState?.roomId && dragState.startRoom) {
+      const currentWorld = screenToWorld(mouse.x, mouse.y, viewport);
+      const startWorld = screenToWorld(dragState.startMouse.x, dragState.startMouse.y, viewport);
+      const delta = { x: currentWorld.x - startWorld.x, z: currentWorld.z - startWorld.z };
+
+      const draft = {
+        ...dragState.startRoom,
+        x: dragState.startRoom.x + delta.x,
+        z: dragState.startRoom.z + delta.z,
+      };
+
+      const others = rooms.filter((r) => r.id !== draft.id);
+      const snap = snapRoomToPosition(draft, others, {
+        snapToEdges: true,
+        snapToCorners: true,
+        tolerance: 0.2,
+      });
+
+      const snapped = snap.snapped ? { ...draft, x: snap.position.x, z: snap.position.z } : draft;
+      setGhostRoom(snapped);
+      setGhostStatus(getGhostStatus(snapped, others));
+      return;
+    }
+
+    if (resizeState?.roomId) {
+      const room = rooms.find((r) => r.id === resizeState.roomId);
+      if (!room) return;
+
+      const world = screenToWorld(mouse.x, mouse.y, viewport);
+      const aabb = { ...resizeState.startAABB };
+
+      if (resizeState.handleId.includes('n')) aabb.minZ = world.z;
+      if (resizeState.handleId.includes('s')) aabb.maxZ = world.z;
+      if (resizeState.handleId.includes('w')) aabb.minX = world.x;
+      if (resizeState.handleId.includes('e')) aabb.maxX = world.x;
+
+      if (aabb.maxX < aabb.minX) {
+        const t = aabb.maxX;
+        aabb.maxX = aabb.minX;
+        aabb.minX = t;
+      }
+      if (aabb.maxZ < aabb.minZ) {
+        const t = aabb.maxZ;
+        aabb.maxZ = aabb.minZ;
+        aabb.minZ = t;
+      }
+
+      const draft = roomFromAABB(room, aabb);
+      const others = rooms.filter((r) => r.id !== room.id);
+      setGhostRoom(draft);
+      setGhostStatus(getGhostStatus(draft, others));
+    }
+  }, [viewport, isPanning, dragState, rooms, resizeState]);
+
+  const onMouseUp = useCallback(() => {
+    if (dragState?.roomId && ghostRoom && ghostStatus === 'valid') {
+      updateRoom(activeLevel.id, {
+        id: ghostRoom.id,
+        x: ghostRoom.x,
+        z: ghostRoom.z,
+      });
+    }
+
+    if (resizeState?.roomId && ghostRoom && ghostStatus === 'valid') {
+      updateRoom(activeLevel.id, {
+        id: ghostRoom.id,
+        x: ghostRoom.x,
+        z: ghostRoom.z,
+        width: ghostRoom.width,
+        depth: ghostRoom.depth,
+        length: ghostRoom.depth,
+      });
+    }
+
+    setIsPanning(false);
+    setDragState(null);
+    setResizeState(null);
+    setGhostRoom(null);
+    setGhostStatus('valid');
+  }, [dragState, resizeState, ghostRoom, ghostStatus, updateRoom, activeLevel]);
+
+  const onWheel = useCallback((e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const next = Math.min(4, Math.max(0.3, zoom - e.deltaY * 0.001));
+    setZoom(next);
+  }, [zoom]);
+
+  if (!flags.enable2DPlan || !flags.enableHousePro) return null;
+
   return (
     <div
       ref={containerRef}
       style={{
         width: '100%',
         height: '100%',
-        overflow: 'hidden',
         position: 'relative',
+        overflow: 'hidden',
+        background: '#fff',
         ...style,
       }}
     >
       <canvas
         ref={canvasRef}
         style={{
+          width: '100%',
+          height: '100%',
           display: 'block',
-          cursor: isPanning ? 'grab' : (isDragging ? 'grabbing' : 'crosshair'),
+          cursor: resizeState ? 'nwse-resize' : (dragState?.roomId ? 'grabbing' : (isPanning ? 'grab' : 'crosshair')),
         }}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        onWheel={handleWheel}
+        onMouseDown={onMouseDown}
+        onMouseMove={onMouseMove}
+        onMouseUp={onMouseUp}
+        onMouseLeave={onMouseUp}
+        onWheel={onWheel}
       />
-      
-      {/* Zoom controls */}
-      <div style={{
-        position: 'absolute',
-        top: 10,
-        right: 10,
-        background: 'rgba(255, 255, 255, 0.9)',
-        borderRadius: 4,
-        padding: '5px',
-        display: 'flex',
-        gap: '5px',
-        flexDirection: 'column',
-      }}>
+
+      <div style={{ position: 'absolute', top: 10, right: 10, display: 'grid', gap: 6 }}>
+        <button style={{ padding: '6px 10px' }} onClick={() => setZoom((z) => Math.min(4, z * 1.2))}>+</button>
+        <button style={{ padding: '6px 10px' }} onClick={() => setZoom((z) => Math.max(0.3, z / 1.2))}>-</button>
+        <button style={{ padding: '6px 10px' }} onClick={() => { setZoom(1); setPan({ x: 460, y: 320 }); }}>Reset</button>
         <button
-          onClick={() => setZoom(z => Math.min(z * 1.2, 4))}
-          style={{ padding: '5px 10px' }}
-        >
-          +
-        </button>
-        <button
-          onClick={() => setZoom(z => Math.max(z / 1.2, 0.25))}
-          style={{ padding: '5px 10px' }}
-        >
-          -
-        </button>
-        <button
-          onClick={() => {
-            setZoom(1);
-            setPan({ x: 400, y: 300 });
-          }}
-          style={{ padding: '5px 10px' }}
-        >
-          Reset
-        </button>
-        <button
+          style={{ padding: '6px 10px' }}
           onClick={() => {
             if (!activeLevel?.id) return;
+            const n = rooms.length + 1;
             addRoom(activeLevel.id, {
-              x: rooms.length * 1.5,
-              z: rooms.length * 1.5,
-              width: 5,
-              depth: 5,
-              name: `Room ${rooms.length + 1}`,
+              name: `Room ${n}`,
+              x: (n - 1) * 1.8,
+              z: 0,
+              width: 4,
+              depth: 4,
             });
           }}
-          style={{ padding: '5px 10px' }}
         >
           + Room
         </button>
       </div>
-      
-      {/* Info overlay */}
-      <div style={{
-        position: 'absolute',
-        bottom: 10,
-        left: 10,
-        background: 'rgba(255, 255, 255, 0.9)',
-        padding: '10px',
-        borderRadius: 4,
-        fontSize: '12px',
-      }}>
-        <strong>2D Plan View</strong>
-        <ul style={{ margin: '5px 0', paddingLeft: '20px' }}>
-          <li>Drag room to move</li>
-          <li>R = Rotate room 90°</li>
-          <li>Ctrl+Wheel to zoom</li>
-          <li>Drag empty space to pan</li>
-        </ul>
+
+      <div style={{ position: 'absolute', bottom: 10, left: 10, background: 'rgba(255,255,255,0.92)', borderRadius: 6, padding: '8px 10px', fontSize: 12, lineHeight: 1.4 }}>
+        <div><b>House Plan Editor</b></div>
+        <div>Drag: Move room · Corner handle: Resize</div>
+        <div>R: Rotate 90° · Ctrl+Wheel: Zoom</div>
+        <div style={{ color: ghostStatus === 'overlap' ? '#dc2626' : '#334155' }}>
+          {ghostStatus === 'overlap' ? 'Overlap blocked' : 'Snap + attach enabled'}
+        </div>
       </div>
     </div>
   );
 }
+

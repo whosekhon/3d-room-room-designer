@@ -1,0 +1,27 @@
+{
+  "id": "house-open-plan-v2",
+  "name": "Open-Plan Ground Floor",
+  "mode": "house",
+  "version": "2",
+  "thumbnail": "home-open-plan.svg",
+  "data": {
+    "name": "Open-Plan Ground Floor",
+    "materials": { "floor": "concrete", "wall": "white" },
+    "levels": [
+      {
+        "id": "floor_0",
+        "name": "Ground Floor",
+        "floor": 0,
+        "elevationY": 0,
+        "height": 2.9,
+        "stairs": [],
+        "rooms": [
+          { "id": "r_open", "name": "Open Living", "x": 0, "z": 0, "width": 8.4, "depth": 6.2, "rotation": 0, "materials": { "floor": "concrete", "wall": "white" } },
+          { "id": "r_pantry", "name": "Pantry", "x": 3.5, "z": 2.6, "width": 1.6, "depth": 1.8, "rotation": 0, "materials": { "floor": "tile", "wall": "gray" } },
+          { "id": "r_wc", "name": "WC", "x": -3.4, "z": 2.5, "width": 1.8, "depth": 2.0, "rotation": 0, "materials": { "floor": "tile", "wall": "beige" } }
+        ]
+      }
+    ]
+  }
+}
+

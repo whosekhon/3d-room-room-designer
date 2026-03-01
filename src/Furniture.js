@@ -1,6 +1,7 @@
-import React, { useMemo, useLayoutEffect, useState, useRef } from 'react';
+import React, { useMemo, useLayoutEffect, useRef, useEffect } from 'react';
 import { RoundedBox, MeshReflectorMaterial, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { debugAssetResponseOnce, getAssetUrl, preloadModel } from './utils/assetUrl';
 
 // --- Advanced Materials ---
 // Wood: polished, slight bumps
@@ -79,9 +80,14 @@ const matMirror = new THREE.MeshStandardMaterial({
  * Centers the model and applies scaling to fit width/height/depth best.
  */
 function AutoScaledModel({ url, dimensions, position = [0, 0, 0], scaleCorrection = 1.0, castShadow = true, receiveShadow = true }) {
-  const { scene } = useGLTF(url);
+  const resolvedUrl = useMemo(() => getAssetUrl(url), [url]);
+  const { scene } = useGLTF(resolvedUrl);
   const clone = useMemo(() => scene.clone(), [scene]);
   const ref = useRef();
+
+  useEffect(() => {
+    debugAssetResponseOnce(resolvedUrl);
+  }, [resolvedUrl]);
 
   useLayoutEffect(() => {
     if (!ref.current) return;
@@ -155,66 +161,69 @@ function AutoScaledModel({ url, dimensions, position = [0, 0, 0], scaleCorrectio
 export function Table({ dimensions = { width: 1.5, height: 0.8, depth: 0.8 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/table.glb"
+      url="kenney/table.glb"
       dimensions={dimensions}
       position={[0, 0, 0]}
     />
   );
 }
-useGLTF.preload('/kenney/table.glb');
+preloadModel('kenney/table.glb', useGLTF.preload);
 
 export function Chair({ dimensions = { width: 0.5, height: 0.9, depth: 0.5 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/chairModernCushion.glb"
+      url="kenney/chairModernCushion.glb"
       dimensions={{ width: dimensions.width, height: dimensions.height }} // Height priority
     />
   );
 }
-useGLTF.preload('/kenney/chairModernCushion.glb');
+preloadModel('kenney/chairModernCushion.glb', useGLTF.preload);
 
 export function Wardrobe({ dimensions = { width: 1.2, height: 2.4, depth: 0.6 }, config = {} }) {
   return (
     <AutoScaledModel
-      url="/kenney/bookcaseOpen.glb"
+      url="kenney/bookcaseOpen.glb"
       dimensions={dimensions}
     />
   );
 }
-useGLTF.preload('/kenney/bookcaseOpen.glb');
+preloadModel('kenney/bookcaseOpen.glb', useGLTF.preload);
 
 export function Bed({ dimensions = { width: 2, height: 0.6, depth: 2.0 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/bedDouble.glb"
+      url="kenney/bedDouble.glb"
       dimensions={dimensions}
     />
   );
 }
+preloadModel('kenney/bedDouble.glb', useGLTF.preload);
 
 export function Sofa({ dimensions = { width: 2.2, height: 0.85, depth: 0.95 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/loungeSofa.glb"
+      url="kenney/loungeSofa.glb"
       dimensions={dimensions}
     />
   );
 }
+preloadModel('kenney/loungeSofa.glb', useGLTF.preload);
 
 export function Bookshelf({ dimensions = { width: 1, height: 2, depth: 0.35 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/bookcaseClosedWide.glb"
+      url="kenney/bookcaseClosedWide.glb"
       dimensions={dimensions}
     />
   );
 }
+preloadModel('kenney/bookcaseClosedWide.glb', useGLTF.preload);
 
 export function Window({ dimensions = { width: 1.5, height: 1.2, floorDistance: 1 } }) {
   return (
     <group position={[0, dimensions.floorDistance + dimensions.height / 2, 0]}>
       <AutoScaledModel
-        url="/window/picture_window.glb"
+        url="window/picture_window.glb"
         dimensions={{ width: dimensions.width, height: dimensions.height }}
         position={[0, -dimensions.height / 2, 0]} // Center adjustment logic
       />
@@ -225,50 +234,52 @@ export function Window({ dimensions = { width: 1.5, height: 1.2, floorDistance: 
 export function Door({ dimensions = { width: 0.9, height: 2.1 } }) {
   return (
     <group position={[0, dimensions.height / 2, 0]}>
-      <AutoScaledModel url="/kenney/doorwayOpen.glb" dimensions={dimensions} position={[0, -dimensions.height / 2, 0]} />
+      <AutoScaledModel url="kenney/doorwayOpen.glb" dimensions={dimensions} position={[0, -dimensions.height / 2, 0]} />
     </group>
   );
 }
+preloadModel('window/picture_window.glb', useGLTF.preload);
+preloadModel('kenney/doorwayOpen.glb', useGLTF.preload);
 
 export function Curtain({ dimensions = { width: 1.6, height: 2.2, depth: 0.15 } }) {
   const { width, height } = dimensions;
-  const { scene } = useGLTF('/curtain/indoor_curtain.glb');
+  const { scene } = useGLTF(getAssetUrl('curtain/indoor_curtain.glb'));
   const clone = useMemo(() => scene.clone(), [scene]);
   return (
     <primitive object={clone} scale={[1, 1, 1]} position={[0, height / 2, 0]} castShadow receiveShadow />
   );
 }
-useGLTF.preload('/curtain/indoor_curtain.glb');
+preloadModel('curtain/indoor_curtain.glb', useGLTF.preload);
 
 export function Rug({ dimensions = { width: 2, height: 0.02, depth: 3 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/rugRectangle.glb"
+      url="kenney/rugRectangle.glb"
       dimensions={dimensions}
     />
   );
 }
-useGLTF.preload('/kenney/rugRectangle.glb');
+preloadModel('kenney/rugRectangle.glb', useGLTF.preload);
 
 export function Art({ dimensions = { width: 1.0, height: 1.2, depth: 0.05 } }) {
   const { width, height } = dimensions;
-  const { scene } = useGLTF('/art/painting_lowpoly.glb');
+  const { scene } = useGLTF(getAssetUrl('art/painting_lowpoly.glb'));
   const clone = useMemo(() => scene.clone(), [scene]);
   return (
     <primitive object={clone} scale={[5, 5, 5]} position={[0, height / 2 + 1, 0]} castShadow receiveShadow />
   );
 }
-useGLTF.preload('/art/painting_lowpoly.glb');
+preloadModel('art/painting_lowpoly.glb', useGLTF.preload);
 
 export function Lamp({ dimensions = { width: 0.4, height: 1.6, depth: 0.4 } }) {
   return (
     <group>
-      <AutoScaledModel url="/kenney/lampRoundFloor.glb" dimensions={dimensions} />
+      <AutoScaledModel url="kenney/lampRoundFloor.glb" dimensions={dimensions} />
       <pointLight position={[0, 1.4, 0]} intensity={1} distance={5} color="#ffdca8" castShadow />
     </group>
   );
 }
-useGLTF.preload('/kenney/lampRoundFloor.glb');
+preloadModel('kenney/lampRoundFloor.glb', useGLTF.preload);
 
 export function CeilingLight({ dimensions = { width: 0.5, height: 0.15, depth: 0.5 } }) {
   const { width, height } = dimensions;
@@ -301,55 +312,58 @@ export function CeilingLight({ dimensions = { width: 0.5, height: 0.15, depth: 0
 export function Plant({ dimensions = { width: 0.5, height: 0.8, depth: 0.5 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/pottedPlant.glb"
+      url="kenney/pottedPlant.glb"
       dimensions={dimensions}
     />
   );
 }
+preloadModel('kenney/pottedPlant.glb', useGLTF.preload);
 
 export function TV({ dimensions = { width: 1.4, height: 0.8, depth: 0.1 } }) {
   return (
-    <AutoScaledModel url="/kenney/televisionModern.glb" dimensions={dimensions} />
+    <AutoScaledModel url="kenney/televisionModern.glb" dimensions={dimensions} />
   );
 }
-useGLTF.preload('/kenney/televisionModern.glb');
+preloadModel('kenney/televisionModern.glb', useGLTF.preload);
 
 export function Mirror({ dimensions = { width: 0.8, height: 1.2, depth: 0.05 } }) {
   return (
     <group position={[0, dimensions.height / 2 + 1, 0]}>
-      <AutoScaledModel url="/kenney/bathroomMirror.glb" dimensions={dimensions} position={[0, -dimensions.height / 2, 0]} />
+      <AutoScaledModel url="kenney/bathroomMirror.glb" dimensions={dimensions} position={[0, -dimensions.height / 2, 0]} />
     </group>
   );
 }
+preloadModel('kenney/bathroomMirror.glb', useGLTF.preload);
 
 export function Console({ dimensions = { width: 1.2, height: 0.8, depth: 0.4 } }) {
   return (
     <AutoScaledModel
-      url="/kenney/sideTableDrawers.glb"
+      url="kenney/sideTableDrawers.glb"
       dimensions={dimensions}
     />
   );
 }
+preloadModel('kenney/sideTableDrawers.glb', useGLTF.preload);
 
 export function Stool({ dimensions = { width: 0.45, height: 0.75, depth: 0.45 } }) {
-  return <AutoScaledModel url="/kenney/stoolBar.glb" dimensions={dimensions} />;
+  return <AutoScaledModel url="kenney/stoolBar.glb" dimensions={dimensions} />;
 }
-useGLTF.preload('/kenney/stoolBar.glb');
+preloadModel('kenney/stoolBar.glb', useGLTF.preload);
 
 export function Bench({ dimensions = { width: 1.2, height: 0.5, depth: 0.5 } }) {
-  return <AutoScaledModel url="/kenney/benchCushion.glb" dimensions={dimensions} />;
+  return <AutoScaledModel url="kenney/benchCushion.glb" dimensions={dimensions} />;
 }
-useGLTF.preload('/kenney/benchCushion.glb');
+preloadModel('kenney/benchCushion.glb', useGLTF.preload);
 
 export function Desk({ dimensions = { width: 1.4, height: 0.78, depth: 0.7 } }) {
-  return <AutoScaledModel url="/kenney/desk.glb" dimensions={dimensions} />;
+  return <AutoScaledModel url="kenney/desk.glb" dimensions={dimensions} />;
 }
-useGLTF.preload('/kenney/desk.glb');
+preloadModel('kenney/desk.glb', useGLTF.preload);
 
 export function Laptop({ dimensions = { width: 0.35, height: 0.04, depth: 0.25 } }) {
-  return <AutoScaledModel url="/kenney/laptop.glb" dimensions={dimensions} scaleCorrection={0.9} />;
+  return <AutoScaledModel url="kenney/laptop.glb" dimensions={dimensions} scaleCorrection={0.9} />;
 }
-useGLTF.preload('/kenney/laptop.glb');
+preloadModel('kenney/laptop.glb', useGLTF.preload);
 
 export function Ottoman({ dimensions = { width: 0.6, height: 0.45, depth: 0.6 } }) {
   const { width, height } = dimensions;

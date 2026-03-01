@@ -1,90 +1,85 @@
-import { validateAIResponseSchema } from './schema';
+import { aiSchema } from './schema';
+import { ollamaGenerateJSON } from '../api';
+import { AI_DEFAULT_MODEL } from './modelConfig';
 
-function extractLikelyJSONObject(raw) {
-  if (typeof raw !== 'string') return '';
+const AI_MODEL = AI_DEFAULT_MODEL;
 
-  const noFences = raw
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
+/**
+ * Attempts to parse JSON from AI response with multiple recovery steps.
+ */
+export const safeParseJSON = (raw) => {
+  if (!raw) throw new Error("Empty AI response");
 
-  const first = noFences.indexOf('{');
-  const last = noFences.lastIndexOf('}');
-  if (first === -1 || last === -1 || last <= first) {
-    return noFences;
-  }
+  let clean = raw.trim();
 
-  return noFences.slice(first, last + 1);
-}
-
-function tryParse(raw) {
+  // 1. Direct parse
   try {
-    return { ok: true, data: JSON.parse(raw) };
-  } catch {
-    return { ok: false };
-  }
-}
+    return JSON.parse(clean);
+  } catch (e) {}
 
-export async function parseAndValidateAIJson({
-  raw,
-  repairJSON,
-}) {
-  const firstPass = tryParse(raw);
-  if (firstPass.ok) {
-    const validated = validateAIResponseSchema(firstPass.data);
-    if (validated.success) {
-      return {
-        ok: true,
-        parseStatus: 'success',
-        attempts: 1,
-        data: validated.data,
-      };
+  // 2. Cleanup markdown and boundaries
+  if (clean.includes('```')) {
+    const match = clean.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+    if (match) clean = match[1];
+  }
+
+  const firstBrace = clean.indexOf('{');
+  const lastBrace = clean.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace !== -1) {
+    clean = clean.substring(firstBrace, lastBrace + 1);
+  }
+
+  try {
+    return JSON.parse(clean);
+  } catch (e) {}
+
+  throw new Error("Standard JSON parsing failed");
+};
+
+/**
+ * High-level parse + validate + repair
+ */
+export async function parseAndValidateAIJson(params = {}) {
+  const { raw, repairJSON, onDebug } = params;
+  if (!raw) throw new Error('No raw text provided to parseAndValidateAIJson');
+
+  let data = null;
+  let method = 'direct';
+
+  try {
+    data = safeParseJSON(raw);
+  } catch (e) {
+    if (onDebug) onDebug(`Initial parse failed: ${e.message}. Attempting repair...`);
+
+    // Attempt LLM repair via provided hook or fallback to local ollama helper
+    try {
+      if (typeof repairJSON === 'function') {
+        const repaired = await repairJSON(raw);
+        data = safeParseJSON(repaired);
+      } else {
+        const repairPrompt = `The following text was intended to be JSON but is invalid.\nFix it to be valid JSON matching this schema:\n{\n  "items": [\n    { "type": "string", "x": "number", "z": "number", "rotationY": "number", "width": "number", "length": "number", "count": "number" }\n  ]\n}\nReturn ONLY valid JSON.\nText:\n${raw}`;
+        const repairedPayload = await ollamaGenerateJSON({ model: AI_MODEL, prompt: repairPrompt });
+        // ollamaGenerateJSON returns parsed JSON most of the time, but ensure string handling
+        const repairedText = typeof repairedPayload === 'string' ? repairedPayload : (repairedPayload?.response || JSON.stringify(repairedPayload));
+        data = safeParseJSON(repairedText);
+      }
+      method = 'llm-repair';
+    } catch (re) {
+      if (onDebug) onDebug(`LLM repair failed: ${re.message}`);
+      return { ok: false, error: 'Failed to parse AI response even after repair.' };
     }
   }
 
-  const extracted = extractLikelyJSONObject(raw);
-  const secondPass = tryParse(extracted);
-  if (secondPass.ok) {
-    const validated = validateAIResponseSchema(secondPass.data);
-    if (validated.success) {
-      return {
-        ok: true,
-        parseStatus: 'success',
-        attempts: 1,
-        data: validated.data,
-      };
+  // Validate with Zod
+  try {
+    const result = aiSchema.safeParse(data);
+    if (!result.success) {
+      if (onDebug) onDebug(`Schema validation failed: ${result.error.message}`);
+      return { ok: false, error: result.error, parseStatus: 'schema-failure' };
     }
+    return { ok: true, data: result.data, method, parseStatus: 'ok' };
+  } catch (err) {
+    if (onDebug) onDebug(`Validation threw: ${err.message}`);
+    return { ok: false, error: err, parseStatus: 'validation-error' };
   }
-
-  // Attempt 2 (repair call)
-  const repairedRaw = await repairJSON(raw);
-  const repairedExtracted = extractLikelyJSONObject(repairedRaw || '');
-  const repairedPass = tryParse(repairedExtracted);
-
-  if (repairedPass.ok) {
-    const validated = validateAIResponseSchema(repairedPass.data);
-    if (validated.success) {
-      return {
-        ok: true,
-        parseStatus: 'repair',
-        attempts: 2,
-        data: validated.data,
-      };
-    }
-    return {
-      ok: false,
-      parseStatus: 'fallback',
-      attempts: 2,
-      error: validated.error || 'Schema validation failed after repair.',
-      repairedRaw,
-    };
-  }
-
-  return {
-    ok: false,
-    parseStatus: 'fallback',
-    attempts: 2,
-    error: 'Could not parse valid JSON after repair attempt.',
-    repairedRaw,
-  };
 }

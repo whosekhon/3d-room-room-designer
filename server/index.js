@@ -1,4 +1,5 @@
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -44,7 +45,11 @@ app.use("/auth", authRouter);
 // ✅ Error handler so frontend gets JSON error instead of random HTML
 app.use((err, req, res, next) => {
   console.error("❌ Server error:", err);
-  res.status(500).json({ error: err?.message || "Server error" });
+  const isDbErr = err && (err.code === 'ER_ACCESS_DENIED_ERROR' || err.code === 'ECONNREFUSED' || err.code === 'PROTOCOL_CONNECTION_LOST');
+  if (isDbErr) {
+    return res.status(503).json({ error: "Service unavailable" });
+  }
+  res.status(500).json({ error: "Service unavailable" });
 });
 
 const port = Number(process.env.PORT || 5000);

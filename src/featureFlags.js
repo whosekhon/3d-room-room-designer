@@ -8,6 +8,21 @@ import { useSyncExternalStore } from 'react';
  */
 
 export const FEATURE_FLAGS = {
+  // Home Pro feature gate (house mode only)
+  enableHousePro: false,
+
+  // Home Pro: first-person walkthrough (house mode only)
+  enableWalkthrough: false,
+
+  // Home Pro: smart wall auto-cutaway (house mode only)
+  enableSmartWalls: false,
+
+  // Home Pro: house templates schema/data v2
+  enableHouseTemplatesV2: false,
+
+  // Home Pro: material + lighting + quality presets v2
+  enableMaterialPresetsV2: false,
+
   // Master flag for whole-house designer features
   enableHouseDesigner: false,
 
@@ -37,6 +52,9 @@ export const FEATURE_FLAGS = {
 
   // Local experience replay (not model training)
   enableAILearning: true,
+
+  // Visual upgrade - IKEA-like lighting/shadows/materials/camera
+  enableVisualUpgrade: false,
 };
 
 export const SAFE_FEATURE_FLAGS = Object.keys(FEATURE_FLAGS).reduce((acc, key) => {

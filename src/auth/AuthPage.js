@@ -142,6 +142,7 @@ function AuthCard({
   onSwitchMode,
   onSubmit,
   onSocial,
+  onResendVerification,
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -224,6 +225,13 @@ function AuthCard({
           <p className={`${styles.subtitle} ${!isSignup ? styles.subtitleCompact : ''}`}>{subtitle}</p>
 
           {error ? <div className={styles.bannerError}>{error}</div> : null}
+          {onResendVerification ? (
+            <div style={{ marginBottom: 10 }}>
+              <button type="button" className={styles.bottomLink} onClick={onResendVerification} disabled={loading}>
+                Resend verification email
+              </button>
+            </div>
+          ) : null}
           {info ? <div className={styles.bannerInfo}>{info}</div> : null}
 
           <SocialButtons loading={loading} onSocial={onSocial} />
@@ -322,6 +330,7 @@ export default function AuthPage({
   loading = false,
   info = '',
   error = '',
+  onResendVerification,
 }) {
   const [mode, setMode] = useState(initialMode === 'signup' ? 'signup' : 'login');
   const [fields, setFields] = useState({
@@ -383,6 +392,7 @@ export default function AuthPage({
           onSwitchMode={setMode}
           onSubmit={handleSubmit}
           onSocial={onSocial}
+          onResendVerification={onResendVerification}
         />
       </main>
 

@@ -2,6 +2,7 @@
   "name": "room-designer",
   "version": "0.1.0",
   "private": true,
+  "homepage": "/room-designer",
   "dependencies": {
     "@react-three/drei": "^10.7.6",
     "@react-three/fiber": "^9.4.0",
@@ -18,7 +19,8 @@
     "react-dom": "^19.2.0",
     "react-scripts": "5.0.1",
     "three": "^0.181.0",
-    "web-vitals": "^2.1.4"
+    "web-vitals": "^2.1.4",
+    "zod": "^4.3.6"
   },
   "scripts": {
     "start": "react-scripts start",
